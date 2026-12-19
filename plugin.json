@@ -5,7 +5,7 @@
     "en": "Time what you do: start timing from your NextTodo todos and see where the time went"
   },
   "author": { "name": "Time Ledger" },
-  "version": "1.1.0",
+  "version": "1.1.1",
   "api": "1.2",
   "categories": ["focus", "stats"],
   "icon": "icon.svg",
@@ -23,7 +23,6 @@
   ],
   "dialogs": [
     { "id": "record", "file": "record.html" },
-    { "id": "todo", "file": "todo.html" },
     { "id": "category", "file": "category.html" },
     { "id": "range", "file": "range.html" },
     { "id": "day", "file": "day.html" }

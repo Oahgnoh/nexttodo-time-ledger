@@ -73,5 +73,5 @@ export interface StoredFolders {
 }
 
 /** The groups the Plan tab sorts NextTodo todos into, top to bottom. */
-export const TODO_GROUPS = ["overdue", "today", "next7", "later", "unscheduled", "waiting", "doneToday"] as const;
+export const TODO_GROUPS = ["overdue", "today", "next7", "later", "unscheduled", "waiting"] as const;
 export type TodoGroupKey = (typeof TODO_GROUPS)[number];

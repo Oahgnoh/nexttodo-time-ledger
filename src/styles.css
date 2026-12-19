@@ -35,32 +35,9 @@ body {
   color: var(--nt-text-variant);
 }
 
-.top {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px var(--side) 2px;
-}
-
-.top-title {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-  color: var(--nt-text);
-}
-
-.top-sub {
-  margin: 2px 0 0;
-  font-size: 13px;
-  color: var(--nt-text-variant);
-}
-
 .tabs-row {
   display: flex;
-  padding: 10px var(--side) 6px;
+  padding: 12px var(--side) 6px;
 }
 
 .tabs {
@@ -152,7 +129,6 @@ body {
 
 .icon-btn:focus-visible,
 .todo-main:focus-visible,
-.todo-check:focus-visible,
 .period-center:focus-visible,
 .timer-btn:focus-visible,
 .row-main:focus-visible,
@@ -505,37 +481,6 @@ body {
   border-top: 0.5px solid var(--nt-outline-variant);
 }
 
-.todo-check {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
-  padding: 0;
-  border: 1.8px solid var(--nt-outline);
-  border-radius: 50%;
-  background: none;
-  color: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    background-color 0.18s,
-    border-color 0.18s,
-    color 0.18s,
-    transform 0.15s var(--ease);
-}
-
-.todo-check:active {
-  transform: scale(0.9);
-}
-
-.todo-row.done .todo-check {
-  background: var(--nt-primary);
-  border-color: var(--nt-primary);
-  color: var(--nt-on-primary);
-}
-
 .todo-main {
   flex: 1;
   min-width: 0;
@@ -565,12 +510,6 @@ body {
   line-height: 1.35;
   color: var(--nt-text);
   overflow-wrap: anywhere;
-}
-
-.todo-row.done .todo-title {
-  color: var(--nt-text-variant);
-  text-decoration: line-through;
-  text-decoration-thickness: 1px;
 }
 
 .todo-meta {
@@ -630,6 +569,10 @@ body {
   min-height: 40px;
 }
 
+.todo-start {
+  color: var(--nt-primary);
+}
+
 .todo-more {
   display: flex;
   padding: 2px 10px 6px;
@@ -651,23 +594,6 @@ body {
 .todo-more-btn:focus-visible {
   outline: 2px solid var(--nt-primary);
   outline-offset: 2px;
-}
-
-.todo-add {
-  display: flex;
-  padding: 2px 0 6px;
-}
-
-.todo-due-end {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.todo-due-clear {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
 }
 
 /* ---------------------------------------------------------------- analysis */
@@ -1808,7 +1734,6 @@ button.legend-row:active {
 
 @media (prefers-reduced-motion: reduce) {
   .timer-btn,
-  .todo-check,
   .dtl-block,
   .status-dot {
     transition: none;

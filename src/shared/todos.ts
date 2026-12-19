@@ -65,7 +65,7 @@ export function buildTodoGroups(tasks: readonly TodoTask[], folders: readonly Fo
   const todayKey = dateKey(today);
   const next7End = dateKey(addDays(today, 7));
   const folderById = new Map(folders.map((folder) => [folder.id, folder]));
-  const buckets: Record<TodoGroupKey, TodoTask[]> = { overdue: [], today: [], next7: [], later: [], unscheduled: [], waiting: [], doneToday: [] };
+  const buckets: Record<TodoGroupKey, TodoTask[]> = { overdue: [], today: [], next7: [], later: [], unscheduled: [], waiting: [] };
 
   for (const task of tasks) {
     const folder = task.folder_id ? folderById.get(task.folder_id) : undefined;
@@ -73,10 +73,8 @@ export function buildTodoGroups(tasks: readonly TodoTask[], folders: readonly Fo
     if (folder?.plugin?.access === "hidden") continue;
     if (task.dropped || task.status === "dropped" || task.status === "paused") continue;
 
-    if (task.status === "done") {
-      if (task.done_at !== null && task.done_at >= today) buckets.doneToday.push(task);
-      continue;
-    }
+    // Done tasks never show here: the Plan tab is only what is still ahead.
+    if (task.status === "done") continue;
 
     const dueKey = validDate(task.due?.date);
     if (dueKey) {
@@ -116,11 +114,6 @@ export function buildTodoGroups(tasks: readonly TodoTask[], folders: readonly Fo
   if (buckets.waiting.length) {
     const sorted = [...buckets.waiting].sort((a, b) => compareText(validDate(a.start) ?? "9999-99-99", validDate(b.start) ?? "9999-99-99") || compareByManual(a, b));
     groups.push({ key: "waiting", items: asRows(sorted) });
-  }
-
-  if (buckets.doneToday.length) {
-    const sorted = [...buckets.doneToday].sort((a, b) => (b.done_at ?? 0) - (a.done_at ?? 0) || compareByManual(a, b));
-    groups.push({ key: "doneToday", items: asRows(sorted) });
   }
 
   return groups;

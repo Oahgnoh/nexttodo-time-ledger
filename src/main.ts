@@ -1,7 +1,7 @@
 /** The plugin's page: 计时 / 计划 / 分析; and the "开始计时" item of a task's menu, which starts a timer on the task. */
 
 import "./styles.css";
-import { formatClockTime, formatElapsed, todayLabel } from "./shared/format";
+import { formatClockTime, formatElapsed } from "./shared/format";
 import { strings } from "./shared/i18n";
 import { preferredCategory, startTimer, stopTimer, store, synchronize } from "./shared/store";
 import { el, dispose, onDispose } from "./ui/dom";
@@ -92,12 +92,6 @@ function draw(): void {
   const now = Date.now();
   const page = el("div", { class: `page page-${tab}` });
 
-  const top = el(
-    "header",
-    { class: "top" },
-    el("div", { class: "top-brand" }, el("h1", { class: "top-title" }, t.appName), el("p", { class: "top-sub" }, `${t.today} · ${todayLabel(now)}`)),
-  );
-
   const tabs = el("nt-segmented", { class: "tabs", value: tab, "aria-label": t.appName }) as HTMLElement & { value: string };
   const tabValues: Tab[] = ["timer", "plan", "analysis"];
   for (const value of tabValues) {
@@ -115,7 +109,7 @@ function draw(): void {
   else body = renderTimerView(ctx, now);
   body.classList.add("tab-body");
 
-  page.append(top, el("div", { class: "tabs-row" }, tabs), body);
+  page.append(el("div", { class: "tabs-row" }, tabs), body);
   app.replaceChildren(page);
   scheduleMidnight();
 }

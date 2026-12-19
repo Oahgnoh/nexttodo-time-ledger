@@ -11,7 +11,7 @@ import { el, glyph } from "./ui/dom";
 import { iconButton } from "./ui/widgets";
 
 const root = document.querySelector<HTMLElement>("#settings")!;
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.1.1";
 
 let ready = false;
 let busy = false;

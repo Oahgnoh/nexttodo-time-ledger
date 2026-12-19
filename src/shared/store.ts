@@ -9,7 +9,7 @@
  */
 
 import type { Folder, Json, PluginOp, Task } from "@nexttodo/plugin";
-import { dateKey, dayStart, parseDateKey, todayKey } from "./date";
+import { dateKey, dayStart, todayKey } from "./date";
 import { strings } from "./i18n";
 import type {
   Category,
@@ -637,70 +637,6 @@ async function saveTaskCategories(next: Record<string, CategoryId>): Promise<voi
 export async function rememberTaskCategory(taskId: string, category: CategoryId): Promise<void> {
   if (!taskId || store.taskCats[taskId] === category) return;
   await saveTaskCategories({ ...store.taskCats, [taskId]: category });
-}
-
-/** Creates a todo in the user's own NextTodo; no folder puts it at the root. Needs `write`. */
-export async function createTodo(input: { title: string; folderId?: string | null; dueDate?: string | null }): Promise<string> {
-  const title = input.title.trim().slice(0, 200);
-  if (!title) throw new Error("invalid: empty title");
-  const dueDate = input.dueDate && Number.isFinite(parseDateKey(input.dueDate)) ? input.dueDate : null;
-  const id = nt.id();
-  const op: Extract<PluginOp, { op: "task.create" }> = {
-    op: "task.create",
-    id,
-    title,
-    ...(input.folderId ? { folder_id: input.folderId } : {}),
-    ...(dueDate ? { due: { date: dueDate } } : {}),
-  };
-  await nt.apply([op]);
-  await refreshData();
-  return id;
-}
-
-/** Ticks a todo done, or puts it back. A repeating todo counts its next due date from today. */
-export async function setTodoDone(taskId: string, done: boolean): Promise<void> {
-  const task = store.tasks.find((item) => item.id === taskId);
-  const repeats = !!task?.due && task.due.repeat !== undefined && task.due.repeat !== null;
-  const op: Extract<PluginOp, { op: "task.update" }> = {
-    op: "task.update",
-    id: taskId,
-    done,
-    ...(done && repeats ? { today: todayKey() } : {}),
-  };
-  await nt.apply([op]);
-  await refreshData();
-}
-
-export interface TodoFolderOption {
-  /** Empty string means the root, no folder. */
-  id: string;
-  label: string;
-}
-
-/** Folders a new todo may go into: every folder the user can see except the plugin's hidden ones, as paths. */
-export function todoFolderOptions(): TodoFolderOption[] {
-  const folders = store.foldersData.filter((folder) => folder.plugin?.access !== "hidden");
-  const byParent = new Map<string | null, DataFolder[]>();
-  for (const folder of folders) {
-    const key = folder.parent_id ?? null;
-    const list = byParent.get(key) ?? [];
-    list.push(folder);
-    byParent.set(key, list);
-  }
-  for (const list of byParent.values()) list.sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.created_at - b.created_at));
-  const out: TodoFolderOption[] = [];
-  const seen = new Set<string>();
-  const walk = (parent: string | null, prefix: string) => {
-    for (const folder of byParent.get(parent) ?? []) {
-      if (seen.has(folder.id)) continue;
-      seen.add(folder.id);
-      const label = prefix ? `${prefix} / ${folder.name}` : folder.name;
-      out.push({ id: folder.id, label });
-      walk(folder.id, label);
-    }
-  };
-  walk(null, "");
-  return out;
 }
 
 // ---------------------------------------------------------------- plans coming in with a backup

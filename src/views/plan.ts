@@ -1,20 +1,19 @@
-/** The Plan tab: the user's own NextTodo todos, grouped by when they are due, each one a tap away from timing. */
+/** The Plan tab: the user's own open NextTodo todos, grouped by when they are due.
+ *  Tapping a row opens its details; the timer button on the right starts timing it. */
 
 import { cssColor } from "../shared/colors";
 import { dateKey, dayStart, parseDateKey } from "../shared/date";
 import { strings, type Strings } from "../shared/i18n";
-import { hiddenTodoFolderIds, preferredCategory, resolveCategory, setTodoDone, startTimer, store, taskCategoryFor } from "../shared/store";
+import { hiddenTodoFolderIds, preferredCategory, resolveCategory, startTimer, store, taskCategoryFor } from "../shared/store";
 import { buildTodoGroups, type TodoGroup, type TodoGroupKey, type TodoRow, type TodoTask } from "../shared/todos";
-import { el, icon } from "../ui/dom";
+import { el } from "../ui/dom";
 import { iconButton } from "../ui/widgets";
 import type { AppView } from "./context";
 
 const UNSCHEDULED_PREVIEW = 5;
-const DONE_PREVIEW = 5;
 
-/** Whether the collapsed groups are showing everything; kept while the page stays open. */
+/** Whether the collapsed unscheduled group is showing everything; kept while the page stays open. */
 let unscheduledOpen = false;
-let doneOpen = false;
 /** Guards against two taps starting two timers before the first write lands. */
 let starting = false;
 
@@ -34,20 +33,12 @@ function formatDay(key: string): Promise<string> {
     .catch(() => key);
 }
 
-function isForbidden(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "forbidden";
-}
-
 function groupTitle(key: TodoGroupKey, t: Strings): string {
   return t.todo.groups[key];
 }
 
-async function openNewTodo(ctx: AppView): Promise<void> {
-  const t = strings();
-  const res = await nt.ui.dialog("todo", { title: t.todo.newTitle });
-  const result = res && typeof res === "object" && !Array.isArray(res) ? res : null;
-  await ctx.refresh();
-  if (result && result.saved === true) await nt.ui.toast(t.saved);
+async function openTodo(taskId: string): Promise<void> {
+  await nt.ui.open(taskId).catch(() => undefined);
 }
 
 async function startFromTodo(ctx: AppView, task: TodoTask): Promise<void> {
@@ -73,40 +64,8 @@ async function startFromTodo(ctx: AppView, task: TodoTask): Promise<void> {
 function renderTodoRow(ctx: AppView, now: number, row: TodoRow, group: TodoGroupKey, pending: Promise<void>[]): HTMLElement {
   const t = strings();
   const task = row.task;
-  const done = task.status === "done";
   const today = dayStart(now);
   const todayKey = dateKey(today);
-
-  const check = el(
-    "button",
-    {
-      type: "button",
-      class: "todo-check",
-      role: "checkbox",
-      "aria-checked": String(done),
-      "aria-label": done ? t.todo.toggleUndone(task.title) : t.todo.toggleDone(task.title),
-      onClick: () => void onToggle(),
-    },
-    icon("check", 16),
-  );
-
-  let toggling = false;
-  async function onToggle(): Promise<void> {
-    if (toggling) return;
-    if (!done && task.status === "waiting") {
-      const ok = await nt.ui.confirm(`${t.todo.confirmWaitTitle}\n${t.todo.confirmWait(task.title)}`);
-      if (!ok) return;
-    }
-    toggling = true;
-    try {
-      await setTodoDone(task.id, !done);
-      ctx.redraw();
-    } catch (error) {
-      await nt.ui.toast(isForbidden(error) ? t.todo.noPermission : t.todo.actionFailed);
-    } finally {
-      toggling = false;
-    }
-  }
 
   const categoryLabel = resolveCategory(preferredCategory(taskCategoryFor(task.id))).label;
   const meta = el("span", { class: "todo-meta" });
@@ -145,7 +104,7 @@ function renderTodoRow(ctx: AppView, now: number, row: TodoRow, group: TodoGroup
     meta.append(startText);
   }
 
-  if (!done && task.status === "waiting" && group !== "waiting") {
+  if (task.status === "waiting" && group !== "waiting") {
     meta.append(el("span", { class: "todo-badge" }, t.todo.waitingBadge));
   }
 
@@ -154,24 +113,16 @@ function renderTodoRow(ctx: AppView, now: number, row: TodoRow, group: TodoGroup
     {
       type: "button",
       class: "todo-main",
-      "aria-label": done ? t.todo.openLabel(task.title) : t.todo.startLabel(task.title, categoryLabel),
-      onClick: () => void onMain(),
+      "aria-label": t.todo.openLabel(task.title),
+      onClick: () => void openTodo(task.id),
     },
     el("span", { class: "todo-title" }, task.title),
     meta,
   );
 
-  async function onMain(): Promise<void> {
-    if (done) {
-      await nt.ui.open(task.id).catch(() => undefined);
-      return;
-    }
-    await startFromTodo(ctx, task);
-  }
+  const start = iconButton("timer", t.todo.startLabel(task.title, categoryLabel), () => void startFromTodo(ctx, task), { className: "todo-start" });
 
-  const open = iconButton("external-link", t.todo.openLabel(task.title), () => void nt.ui.open(task.id).catch(() => undefined), { className: "todo-open" });
-
-  const root = el("div", { class: `todo-row${done ? " done" : ""}` }, check, main, el("div", { class: "todo-actions" }, open));
+  const root = el("div", { class: "todo-row" }, main, el("div", { class: "todo-actions" }, start));
   return root;
 }
 
@@ -211,16 +162,6 @@ function renderGroup(ctx: AppView, now: number, group: TodoGroup, pending: Promi
         ctx.redraw();
       }),
     );
-  } else if (group.key === "doneToday" && group.items.length > DONE_PREVIEW) {
-    const shown = doneOpen ? group.items : group.items.slice(0, DONE_PREVIEW);
-    list.append(...renderRows(ctx, now, shown, group.key, pending));
-    const rest = group.items.length - DONE_PREVIEW;
-    list.append(
-      collapseButton(doneOpen ? t.todo.collapse : t.todo.loadMore(rest), () => {
-        doneOpen = !doneOpen;
-        ctx.redraw();
-      }),
-    );
   } else {
     list.append(...renderRows(ctx, now, group.items, group.key, pending));
   }
@@ -245,17 +186,11 @@ export function renderPlanView(ctx: AppView, now: number): HTMLElement {
 
   if (groups.length === 0) {
     const empty = el("div", { class: "empty-box" }, el("nt-empty", { icon: "list" }, t.todo.emptyTitle, el("span", { slot: "sub" }, t.todo.emptyText)));
-    const add = el("nt-button", { variant: "tonal", type: "button", onClick: () => void openNewTodo(ctx) }, t.todo.add);
-    empty.append(el("div", { class: "empty-action" }, add));
     view.append(empty);
     return view;
   }
 
   for (const group of groups) view.append(renderGroup(ctx, now, group, pending));
-
-  const add = el("nt-button", { class: "todo-add-btn", variant: "tonal", type: "button", onClick: () => void openNewTodo(ctx) });
-  add.append(el("nt-icon", { name: "plus", size: 18 }), el("span", {}, t.todo.add));
-  view.append(el("div", { class: "todo-add" }, add));
 
   if (pending.length) void Promise.all(pending).catch(() => undefined);
   return view;
