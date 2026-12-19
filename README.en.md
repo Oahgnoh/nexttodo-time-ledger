@@ -16,7 +16,7 @@ Keep time the way Lyubishchev did: start the clock, say what you just did when y
 
 ## Install
 
-Paste this repository's address in NextTodo's Settings → Plugins → Add plugin, or install `dist/plugin.zip` from a file. Needs plugin API 1.2 or newer.
+Paste this repository's address in NextTodo's Settings → Plugins → Add plugin, or install `dist/time-ledger-<version>.zip` from a file (a copy of `dist/plugin.zip`). Needs plugin API 1.2 or newer.
 
 ## Development
 
@@ -25,7 +25,7 @@ Requires Node.js 22.12 or newer.
 | Command | What it does |
 |---|---|
 | `npm run dev` | Rebuilds on change and serves `http://127.0.0.1:5174` for NextTodo's developer mode |
-| `npm run build` | Type-checks and writes `dist/plugin.zip` |
+| `npm run build` | Type-checks and writes `dist/plugin.zip` plus the versioned `dist/time-ledger-<version>.zip` |
 | `npm run check` | Checks the package; with `-- --strict` even a style slip fails |
 
 Source lives in `src/`: `shared/` holds the model and storage (`store.ts`), statistics (`analytics.ts`, `timeline.ts`), dates and formatting, backup merge (`backup.ts`), calendar marks and copy (`i18n.ts`); `ui/` holds the legend, charts, donut, timeline and layout; `views/` the three tabs; `dialogs/` the record, plan, plan settings, category, range and day dialogs; `panel.ts` the strip in Next and the tray; `settings-page.ts` the settings page; `main.ts` the page entry and the task menu item.

@@ -16,7 +16,7 @@
 
 ## 安装
 
-在 NextTodo 的“设置 → 插件 → 添加插件”里贴本仓库地址，或从文件安装 `dist/plugin.zip`。需要 NextTodo 插件 API 1.2 及以上。
+在 NextTodo 的“设置 → 插件 → 添加插件”里贴本仓库地址，或从文件安装 `dist/time-ledger-<版本>.zip`（即 `dist/plugin.zip` 的副本）。需要 NextTodo 插件 API 1.2 及以上。
 
 ## 开发
 
@@ -25,7 +25,7 @@
 | 命令 | 做什么 |
 |---|---|
 | `npm run dev` | 改了文件就重新打包，在 `http://127.0.0.1:5174` 给 NextTodo 的开发者模式用 |
-| `npm run build` | 检查类型，打出 `dist/plugin.zip` |
+| `npm run build` | 检查类型，打出 `dist/plugin.zip` 与带版本号的 `dist/time-ledger-<版本>.zip` |
 | `npm run check` | 检查插件包；加上 `-- --strict` 时不合开发规范也算不过 |
 
 源码在 `src/`：

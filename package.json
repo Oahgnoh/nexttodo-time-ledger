@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "nexttodo-plugin dev",
-    "build": "tsc && nexttodo-plugin build",
+    "build": "tsc && nexttodo-plugin build && node scripts/name-package.mjs",
     "check": "nexttodo-plugin check"
   },
   "devDependencies": {
