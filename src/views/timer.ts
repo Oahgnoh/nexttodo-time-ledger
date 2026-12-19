@@ -42,14 +42,12 @@ export function renderTimerView(ctx: AppView, now: number): HTMLElement {
 
   if (timer.status !== "idle" && timer.prefill) {
     const prefill = timer.prefill;
-    const fromPlan = !!prefill.planId;
-    const text = fromPlan ? t.timer.fromPlan(prefill.activity) : t.timer.fromTask(prefill.activity);
     hero.append(
       el(
         "div",
         { class: "timer-prefill" },
-        icon(fromPlan ? "flag" : "list", 15),
-        el("span", { class: "timer-prefill-text" }, text),
+        icon("list", 15),
+        el("span", { class: "timer-prefill-text" }, t.timer.fromTask(prefill.activity)),
       ),
     );
   }

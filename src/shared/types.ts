@@ -36,6 +36,8 @@ export interface Session {
   id: string;
   /** The id a Tally backup gave it, so importing the same backup twice merges instead of doubling. */
   originalId?: string;
+  /** The NextTodo task (or todo) that was timed, when it was started from one. */
+  taskId?: string;
   activity: string;
   category: CategoryId;
   startedAt: number;
@@ -47,10 +49,8 @@ export interface Session {
 export interface Prefill {
   activity: string;
   category: CategoryId;
-  /** The NextTodo task whose menu item started it. */
+  /** The NextTodo task it was started from: a todo in the Plan tab or a task's menu item. */
   taskId?: string;
-  /** The plan item it was started from. */
-  planId?: string;
 }
 
 export type TimerState =
@@ -65,34 +65,13 @@ export interface Prefs {
   updatedAt?: number;
 }
 
-export const PLAN_SECTIONS = ["week", "month", "deadline"] as const;
-export type PlanSection = (typeof PLAN_SECTIONS)[number];
-
-export interface PlanPrefs {
-  showWeek: boolean;
-  showMonth: boolean;
-  showDeadlines: boolean;
-  sectionOrder: PlanSection[];
-  updatedAt?: number;
-}
-
-export interface PlanItem {
-  id: string;
-  section: PlanSection;
-  title: string;
-  category: CategoryId;
-  /** Local day start of the Monday or the first of the month; null for a deadline. */
-  periodStart: number | null;
-  /** Local day start of the deadline day; null for a weekly or monthly plan. */
-  dueAt: number | null;
-  completedAt: number | null;
-  createdAt: number;
-  updatedAt: number;
-}
-
 export interface StoredFolders {
+  /** The plugin's hidden folder that holds time records. */
   sessions?: string;
-  week?: string;
-  month?: string;
-  deadline?: string;
+  /** Where todos from a Tally backup are put when imported. */
+  imports?: string;
 }
+
+/** The groups the Plan tab sorts NextTodo todos into, top to bottom. */
+export const TODO_GROUPS = ["overdue", "today", "next7", "later", "unscheduled", "waiting", "doneToday"] as const;
+export type TodoGroupKey = (typeof TODO_GROUPS)[number];

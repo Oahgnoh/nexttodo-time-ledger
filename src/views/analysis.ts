@@ -3,10 +3,10 @@
 import type { Breakdown, TrendBucket } from "../shared/analytics";
 import { buildBreakdown, buildTrendAnalysis, focusLabel, studyWorkPercent } from "../shared/analytics";
 import { cssColor } from "../shared/colors";
-import { addDays, calendarDayCount, dayStart, minCustomDay, nextDayStart, shiftMonth, type DateRange } from "../shared/date";
+import { addDays, calendarDayCount, dayStart, minCustomDay, nextDayStart, shiftMonth, startOfMonth, startOfWeekMonday, type DateRange } from "../shared/date";
 import { formatDuration, formatPercent, makeDayBuckets, rangeLabel, todayLabel } from "../shared/format";
 import { strings } from "../shared/i18n";
-import { currentPeriodStart, getLookup, sessionsSorted, store } from "../shared/store";
+import { getLookup, sessionsSorted, store } from "../shared/store";
 import { buildTimelineDays, type TimelineSegment } from "../shared/timeline";
 import { ALL_ZOOM_OPTIONS, MONTH_ZOOM_OPTIONS } from "../ui/chartkit";
 import { dailyCharts, stackedBarChart, trendLineChart } from "../ui/charts";
@@ -209,6 +209,12 @@ function renderToday(ctx: AppView, now: number): HTMLElement {
   tlCard.append(el("div", { slot: "note" }, t.analysis.todayTimelineHint));
   wrap.append(tlCard);
   return wrap;
+}
+
+/** Local midnight of the Monday (week) or the first (month) of the period `now` falls in. */
+function currentPeriodStart(kind: "week" | "month", now = Date.now()): number {
+  const today = dayStart(now);
+  return kind === "week" ? startOfWeekMonday(today) : startOfMonth(today);
 }
 
 // ---------------------------------------------------------------- week

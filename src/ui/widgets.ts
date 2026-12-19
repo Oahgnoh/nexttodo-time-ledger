@@ -26,7 +26,7 @@ export function iconButton(name: string, label: string, onClick: () => void, opt
   );
 }
 
-/** The categories a record or plan can be put in, as chips; an archived one the value still points at is shown too. */
+/** The categories a record can be put in, as chips; an archived one the value still points at is shown too. */
 export function categoryChips(value: CategoryId, onChange: (id: CategoryId) => void, disabled = false): HTMLElement {
   const t = strings();
   const items = [...getLookup().active];
@@ -84,7 +84,7 @@ export function periodSwitcher(opts: { kind: "week" | "month"; start: number; no
 
   const row = el("div", { class: "period-row" });
   row.append(
-    iconButton("chevron-left", opts.kind === "week" ? t.plan.prevWeek : t.plan.prevMonth, () => opts.onSelect(prev), { disabled: prev === null }),
+    iconButton("chevron-left", opts.kind === "week" ? t.prevWeek : t.prevMonth, () => opts.onSelect(prev), { disabled: prev === null }),
   );
 
   const center = el("button", {
@@ -109,11 +109,11 @@ export function periodSwitcher(opts: { kind: "week" | "month"; start: number; no
       if (target !== null) opts.onSelect(step === 0 ? null : target);
     },
   });
-  center.append(el("span", { class: "period-label" }, label), el("small", { class: "period-hint" }, opts.kind === "week" ? t.plan.pickPeriod : t.analysis.pickMonth));
+  center.append(el("span", { class: "period-label" }, label), el("small", { class: "period-hint" }, opts.kind === "week" ? t.pickPeriod : t.analysis.pickMonth));
   row.append(center);
 
   row.append(
-    iconButton("chevron-right", opts.kind === "week" ? t.plan.nextWeek : t.plan.nextMonth, () => opts.onSelect(next), { disabled: next === null }),
+    iconButton("chevron-right", opts.kind === "week" ? t.nextWeek : t.nextMonth, () => opts.onSelect(next), { disabled: next === null }),
   );
   if (!isCurrent) {
     const back = el("nt-button", { variant: "text", type: "button", onClick: () => opts.onSelect(null) }, opts.kind === "week" ? t.analysis.backToWeek : t.analysis.backToMonth);

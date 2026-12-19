@@ -1,17 +1,17 @@
-/** The plugin's settings page: categories, plan sections, data (export and import), calendar marks, about. */
+/** The plugin's settings page: categories, data (export and import), calendar marks, about. */
 
 import "./styles.css";
 import { buildSessionsCsv, buildSnapshot, exportFileName, importSnapshot, isTallySnapshot, type TallySnapshot } from "./shared/backup";
 import { cssColor } from "./shared/colors";
 import { strings } from "./shared/i18n";
 import { syncCalendarMarks } from "./shared/marks";
-import { moveCategory, plansFromData, setShowCalendarMarks, store, synchronize } from "./shared/store";
+import { moveCategory, setShowCalendarMarks, store, synchronize } from "./shared/store";
 import type { Category } from "./shared/types";
 import { el, glyph } from "./ui/dom";
 import { iconButton } from "./ui/widgets";
 
 const root = document.querySelector<HTMLElement>("#settings")!;
-const APP_VERSION = "1.0.2";
+const APP_VERSION = "1.1.0";
 
 let ready = false;
 let busy = false;
@@ -29,12 +29,6 @@ function actionRow(label: string, iconName: string, onClick: () => void): HTMLEl
 
 async function openCategory(categoryId: string | undefined, title: string): Promise<void> {
   await nt.ui.dialog("category", { title, args: categoryId ? { categoryId } : {} });
-  await synchronize().catch(() => undefined);
-  draw();
-}
-
-async function openPlanSettings(): Promise<void> {
-  await nt.ui.dialog("plan-settings", { title: strings().planSettings.title });
   await synchronize().catch(() => undefined);
   draw();
 }
@@ -59,7 +53,7 @@ async function moveCategoryRow(id: string, direction: -1 | 1): Promise<void> {
 async function exportBackup(): Promise<void> {
   const t = strings();
   if (busy) return;
-  if (store.sessions.size === 0 && plansFromData().length === 0) {
+  if (store.sessions.size === 0) {
     await nt.ui.toast(t.settingsPage.exportEmpty);
     return;
   }
@@ -138,7 +132,7 @@ async function importBackup(): Promise<void> {
     const merged = await importSnapshot(snapshot);
     await synchronize();
     if (store.prefs.showCalendarMarks) await syncCalendarMarks().catch(() => undefined);
-    await nt.ui.toast(`${t.settingsPage.importDoneCount(merged.sessions, merged.plans)}`);
+    await nt.ui.toast(`${t.settingsPage.importDoneCount(merged.sessions, merged.todos)}`);
   } catch {
     // Part of the backup may have been written before the failure: read it back so the lists match what is stored.
     await synchronize().catch(() => undefined);
@@ -211,18 +205,6 @@ function draw(): void {
   const addCategory = el("nt-button", { variant: "tonal", type: "button", onClick: () => void openCategory(undefined, t.category.addTitle) });
   addCategory.append(el("nt-icon", { name: "plus", size: 18 }), el("span", {}, t.settingsPage.addCategory));
   main.append(catCard, el("div", { class: "section-add" }, addCategory));
-
-  // ---- plan sections
-  const planCard = el("nt-card", { label: t.settingsPage.planSection });
-  planCard.append(
-    el(
-      "nt-row",
-      { clickable: true, chevron: true, onClick: () => void openPlanSettings() },
-      el("span", {}, t.settingsPage.editPlanSettings),
-      el("span", { slot: "sub" }, t.settingsPage.planSectionHint),
-    ),
-  );
-  main.append(planCard);
 
   // ---- data
   const dataCard = el("nt-card", { label: t.settingsPage.data });

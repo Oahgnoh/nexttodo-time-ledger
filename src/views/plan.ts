@@ -1,245 +1,262 @@
-/** The plan tab: weekly and monthly plans and deadlines, as cards in the order settings choose. */
+/** The Plan tab: the user's own NextTodo todos, grouped by when they are due, each one a tap away from timing. */
 
-import type { Json } from "@nexttodo/plugin";
 import { cssColor } from "../shared/colors";
-import { addDays, calendarDayDifference, dayStart } from "../shared/date";
-import { monthTitle, rangeLabel } from "../shared/format";
+import { dateKey, dayStart, parseDateKey } from "../shared/date";
 import { strings, type Strings } from "../shared/i18n";
-import {
-  currentPeriodStart,
-  deletePlan,
-  planFutureLimit,
-  planProgress,
-  plansForPeriod,
-  plansFromData,
-  resolveCategory,
-  sortPlans,
-  startTimer,
-  store,
-  togglePlanDone,
-} from "../shared/store";
-import type { PlanItem, PlanSection } from "../shared/types";
+import { hiddenTodoFolderIds, preferredCategory, resolveCategory, setTodoDone, startTimer, store, taskCategoryFor } from "../shared/store";
+import { buildTodoGroups, type TodoGroup, type TodoGroupKey, type TodoRow, type TodoTask } from "../shared/todos";
 import { el, icon } from "../ui/dom";
-import { iconButton, periodSwitcher } from "../ui/widgets";
+import { iconButton } from "../ui/widgets";
 import type { AppView } from "./context";
 
-/** The week and month being looked at; null follows today. */
-let chosenWeek: number | null = null;
-let chosenMonth: number | null = null;
+const UNSCHEDULED_PREVIEW = 5;
+const DONE_PREVIEW = 5;
 
-function copyFor(section: PlanSection, t: Strings): { title: string; emptyTitle: string; emptyMeta: string; addLabel: string; iconName: string } {
-  if (section === "week") return { title: t.plan.week, emptyTitle: t.plan.weekEmpty, emptyMeta: t.plan.weekEmptyMeta, addLabel: t.plan.addWeek, iconName: "flag" };
-  if (section === "month") return { title: t.plan.month, emptyTitle: t.plan.monthEmpty, emptyMeta: t.plan.monthEmptyMeta, addLabel: t.plan.addMonth, iconName: "target" };
-  return { title: t.plan.deadline, emptyTitle: t.plan.deadlineEmpty, emptyMeta: t.plan.deadlineEmptyMeta, addLabel: t.plan.addDeadline, iconName: "rocket" };
+/** Whether the collapsed groups are showing everything; kept while the page stays open. */
+let unscheduledOpen = false;
+let doneOpen = false;
+/** Guards against two taps starting two timers before the first write lands. */
+let starting = false;
+
+/** Host-formatted day labels, by language and `YYYY-MM-DD`; the host's own wording, never hand-written dates. */
+const dayLabels = new Map<string, string>();
+
+function formatDay(key: string): Promise<string> {
+  const cacheKey = `${nt.context.language}|${key}`;
+  const cached = dayLabels.get(cacheKey);
+  if (cached !== undefined) return Promise.resolve(cached);
+  return nt.format
+    .date(key)
+    .then((text) => {
+      dayLabels.set(cacheKey, text);
+      return text;
+    })
+    .catch(() => key);
 }
 
-function deadlineInfo(plan: PlanItem, now: number, t: Strings): { text: string; tone: "done" | "overdue" | "soon" | "later" } | null {
-  if (plan.dueAt === null) return null;
-  if (plan.completedAt !== null) return { text: t.plan.completed, tone: "done" };
-  const days = calendarDayDifference(dayStart(now), dayStart(plan.dueAt));
-  if (days < 0) return { text: t.plan.overdue(-days), tone: "overdue" };
-  if (days === 0) return { text: t.plan.dueToday, tone: "soon" };
-  return { text: t.plan.dueIn(days), tone: days <= 3 ? "soon" : "later" };
+function isForbidden(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "forbidden";
 }
 
-async function openPlanDialog(ctx: AppView, title: string, args: Record<string, string | number>): Promise<void> {
+function groupTitle(key: TodoGroupKey, t: Strings): string {
+  return t.todo.groups[key];
+}
+
+async function openNewTodo(ctx: AppView): Promise<void> {
   const t = strings();
-  const res = await nt.ui.dialog("plan", { title, args: args as Json });
+  const res = await nt.ui.dialog("todo", { title: t.todo.newTitle });
   const result = res && typeof res === "object" && !Array.isArray(res) ? res : null;
   await ctx.refresh();
   if (result && result.saved === true) await nt.ui.toast(t.saved);
 }
 
-async function openPlanSettings(ctx: AppView): Promise<void> {
-  await nt.ui.dialog("plan-settings", { title: strings().planSettings.title });
-  await ctx.refresh();
+async function startFromTodo(ctx: AppView, task: TodoTask): Promise<void> {
+  const t = strings();
+  if (starting) return;
+  if (store.timer.status !== "idle") {
+    await nt.ui.toast(t.todo.busyTimer);
+    return;
+  }
+  starting = true;
+  try {
+    await startTimer({ activity: task.title, category: preferredCategory(taskCategoryFor(task.id)), taskId: task.id });
+  } catch {
+    await nt.ui.toast(t.saveFailed);
+    return;
+  } finally {
+    starting = false;
+  }
+  await nt.ui.toast(t.todo.started(task.title));
+  ctx.goTab("timer");
 }
 
-function renderPlanRow(ctx: AppView, now: number, plan: PlanItem): HTMLElement {
+function renderTodoRow(ctx: AppView, now: number, row: TodoRow, group: TodoGroupKey, pending: Promise<void>[]): HTMLElement {
   const t = strings();
-  const category = resolveCategory(plan.category);
-  const done = plan.completedAt !== null;
-  const row = el("div", { class: `plan-row${done ? " done" : ""}` });
+  const task = row.task;
+  const done = task.status === "done";
+  const today = dayStart(now);
+  const todayKey = dateKey(today);
 
   const check = el(
     "button",
     {
       type: "button",
-      class: "plan-check",
+      class: "todo-check",
       role: "checkbox",
       "aria-checked": String(done),
-      "aria-label": done ? t.plan.toggleUndone(plan.title) : t.plan.toggleDone(plan.title),
+      "aria-label": done ? t.todo.toggleUndone(task.title) : t.todo.toggleDone(task.title),
       onClick: () => void onToggle(),
     },
     icon("check", 16),
   );
 
+  let toggling = false;
   async function onToggle(): Promise<void> {
+    if (toggling) return;
+    if (!done && task.status === "waiting") {
+      const ok = await nt.ui.confirm(`${t.todo.confirmWaitTitle}\n${t.todo.confirmWait(task.title)}`);
+      if (!ok) return;
+    }
+    toggling = true;
     try {
-      await togglePlanDone(plan.id, !done);
-      await ctx.refresh();
-    } catch {
-      await nt.ui.toast(t.saveFailed);
+      await setTodoDone(task.id, !done);
+      ctx.redraw();
+    } catch (error) {
+      await nt.ui.toast(isForbidden(error) ? t.todo.noPermission : t.todo.actionFailed);
+    } finally {
+      toggling = false;
     }
   }
 
-  const dot = el("span", { class: "legend-dot small" });
-  dot.style.background = cssColor(category.color);
-  const meta = el("span", { class: "plan-meta" }, dot, el("span", { class: "plan-cat" }, category.label));
-  if (plan.section === "deadline") {
-    const info = deadlineInfo(plan, now, t);
-    if (info) meta.append(el("span", { class: "plan-sep" }, "·"), el("span", { class: `plan-due tone-${info.tone}` }, info.text));
-  } else if (plan.periodStart !== null) {
-    const span = plan.section === "week" ? rangeLabel(plan.periodStart, addDays(plan.periodStart, 7)) : monthTitle(plan.periodStart);
-    meta.append(el("span", { class: "plan-sep" }, "·"), el("span", { class: "plan-period" }, span));
+  const categoryLabel = resolveCategory(preferredCategory(taskCategoryFor(task.id))).label;
+  const meta = el("span", { class: "todo-meta" });
+  if (row.folder) {
+    const dot = el("span", { class: "legend-dot small" });
+    dot.style.background = cssColor(row.folder.color ?? undefined);
+    meta.append(dot, el("span", { class: "todo-folder" }, row.folder.name), el("span", { class: "todo-sep" }, "·"));
+  }
+
+  const dueKeyRaw = task.due?.date;
+  const dueKey = typeof dueKeyRaw === "string" && Number.isFinite(parseDateKey(dueKeyRaw)) ? dueKeyRaw : null;
+  const startKeyRaw = task.start;
+  const startKey = typeof startKeyRaw === "string" && Number.isFinite(parseDateKey(startKeyRaw)) ? startKeyRaw : null;
+
+  if (dueKey) {
+    const time = typeof task.due?.time === "string" && task.due.time ? ` ${task.due.time}` : "";
+    const tone = group === "overdue" ? "tone-overdue" : group === "today" ? "tone-soon" : "tone-later";
+    const dueText = el("span", { class: `todo-due ${tone}` });
+    if (dueKey === todayKey) {
+      dueText.textContent = `${t.todo.dueToday}${time}`;
+    } else {
+      pending.push(
+        formatDay(dueKey).then((label) => {
+          dueText.textContent = `${label}${time}`;
+        }),
+      );
+    }
+    meta.append(dueText);
+  } else if (startKey && startKey > todayKey) {
+    const startText = el("span", { class: "todo-due tone-later" });
+    pending.push(
+      formatDay(startKey).then((label) => {
+        startText.textContent = t.todo.startsOn(label);
+      }),
+    );
+    meta.append(startText);
+  }
+
+  if (!done && task.status === "waiting" && group !== "waiting") {
+    meta.append(el("span", { class: "todo-badge" }, t.todo.waitingBadge));
   }
 
   const main = el(
     "button",
     {
       type: "button",
-      class: "plan-main",
-      "aria-label": done ? t.plan.editPlanLabel(plan.title) : t.plan.startPlanLabel(plan.title, category.label),
+      class: "todo-main",
+      "aria-label": done ? t.todo.openLabel(task.title) : t.todo.startLabel(task.title, categoryLabel),
       onClick: () => void onMain(),
     },
-    el("span", { class: "plan-title" }, plan.title),
+    el("span", { class: "todo-title" }, task.title),
     meta,
   );
 
-  async function openEdit(): Promise<void> {
-    await openPlanDialog(ctx, t.plan.editTitle, { planId: plan.id });
-  }
-
   async function onMain(): Promise<void> {
     if (done) {
-      await openEdit();
+      await nt.ui.open(task.id).catch(() => undefined);
       return;
     }
-    if (store.timer.status !== "idle") {
-      await nt.ui.toast(t.plan.busyTimer);
-      return;
-    }
-    try {
-      await startTimer({ activity: plan.title, category: plan.category, planId: plan.id });
-    } catch {
-      await nt.ui.toast(t.saveFailed);
-      return;
-    }
-    await nt.ui.toast(t.plan.started(plan.title));
-    ctx.goTab("timer");
+    await startFromTodo(ctx, task);
   }
 
-  async function onDelete(): Promise<void> {
-    const ok = await nt.ui.confirm(`${t.plan.deleteConfirmTitle}\n${plan.title}\n${t.plan.deleteConfirmBody}`);
-    if (!ok) return;
-    try {
-      await deletePlan(plan.id);
-      await ctx.refresh();
-    } catch {
-      await nt.ui.toast(t.saveFailed);
-    }
-  }
+  const open = iconButton("external-link", t.todo.openLabel(task.title), () => void nt.ui.open(task.id).catch(() => undefined), { className: "todo-open" });
 
-  const actions = el("div", { class: "plan-actions" }, iconButton("pencil", t.plan.editPlanLabel(plan.title), () => void openEdit()));
-  if (done) actions.append(iconButton("trash-2", t.plan.deletePlanLabel(plan.title), () => void onDelete()));
-
-  row.append(check, main, actions);
-  return row;
+  const root = el("div", { class: `todo-row${done ? " done" : ""}` }, check, main, el("div", { class: "todo-actions" }, open));
+  return root;
 }
 
-function renderSection(ctx: AppView, now: number, plans: PlanItem[], section: PlanSection): HTMLElement {
+function renderRows(ctx: AppView, now: number, rows: TodoRow[], group: TodoGroupKey, pending: Promise<void>[]): HTMLElement[] {
+  const nodes: HTMLElement[] = [];
+  for (const row of rows) nodes.push(renderTodoRow(ctx, now, row, group, pending));
+  return nodes;
+}
+
+function collapseButton(label: string, onClick: () => void): HTMLElement {
+  const button = el("button", { type: "button", class: "todo-more-btn", onClick }, label);
+  return el("div", { class: "todo-more" }, button);
+}
+
+function renderGroup(ctx: AppView, now: number, group: TodoGroup, pending: Promise<void>[]): HTMLElement {
   const t = strings();
-  const copy = copyFor(section, t);
-  const start =
-    section === "week" ? chosenWeek ?? currentPeriodStart("week", now) : section === "month" ? chosenMonth ?? currentPeriodStart("month", now) : null;
-  const items =
-    section === "deadline" || start === null
-      ? sortPlans(
-          plans.filter((plan) => plan.section === "deadline"),
-          "deadline",
-        )
-      : sortPlans(plansForPeriod(plans, section, start), section);
-  const progress = planProgress(items);
+  const card = el("nt-card", { class: "todo-group", label: `${groupTitle(group.key, t)} · ${group.items.length}` });
+  const list = el("div", { class: "todo-list" });
 
-  const card = el("nt-card", { label: copy.title });
-  if (progress.total > 0) card.append(el("div", { slot: "note" }, t.plan.progress(progress.completed, progress.total)));
-
-  if (section !== "deadline" && start !== null) {
-    card.append(
-      periodSwitcher({
-        kind: section,
-        start,
-        now,
-        future: planFutureLimit(section),
-        onSelect: (next) => {
-          if (section === "week") chosenWeek = next;
-          else chosenMonth = next;
-          ctx.redraw();
-        },
+  if (group.key === "next7" && group.days) {
+    for (const day of group.days) {
+      const head = el("div", { class: "todo-day" });
+      pending.push(
+        formatDay(day.day).then((label) => {
+          head.textContent = label;
+        }),
+      );
+      list.append(head, ...renderRows(ctx, now, day.items, group.key, pending));
+    }
+  } else if (group.key === "unscheduled" && group.items.length > UNSCHEDULED_PREVIEW) {
+    const shown = unscheduledOpen ? group.items : group.items.slice(0, UNSCHEDULED_PREVIEW);
+    list.append(...renderRows(ctx, now, shown, group.key, pending));
+    const rest = group.items.length - UNSCHEDULED_PREVIEW;
+    list.append(
+      collapseButton(unscheduledOpen ? t.todo.collapse : t.todo.loadMore(rest), () => {
+        unscheduledOpen = !unscheduledOpen;
+        ctx.redraw();
       }),
     );
-  }
-
-  const list = el("div", { class: "plan-list" });
-  if (items.length === 0) {
+  } else if (group.key === "doneToday" && group.items.length > DONE_PREVIEW) {
+    const shown = doneOpen ? group.items : group.items.slice(0, DONE_PREVIEW);
+    list.append(...renderRows(ctx, now, shown, group.key, pending));
+    const rest = group.items.length - DONE_PREVIEW;
     list.append(
-      el(
-        "div",
-        { class: "plan-empty" },
-        icon(copy.iconName, 22),
-        el("span", { class: "plan-empty-title" }, copy.emptyTitle),
-        el("span", { class: "plan-empty-sub" }, copy.emptyMeta),
-      ),
+      collapseButton(doneOpen ? t.todo.collapse : t.todo.loadMore(rest), () => {
+        doneOpen = !doneOpen;
+        ctx.redraw();
+      }),
     );
   } else {
-    for (const plan of items) list.append(renderPlanRow(ctx, now, plan));
+    list.append(...renderRows(ctx, now, group.items, group.key, pending));
   }
-  card.append(list);
 
-  const args: Record<string, string | number> = { section };
-  if (section !== "deadline" && start !== null) args.periodStart = start;
-  const add = el(
-    "button",
-    {
-      type: "button",
-      class: "plan-add-btn",
-      onClick: () => void openPlanDialog(ctx, t.plan.newTitle, args),
-    },
-    icon("plus", 18),
-    el("span", {}, copy.addLabel),
-  );
-  card.append(el("div", { class: "plan-add" }, add));
+  card.append(list);
   return card;
 }
 
 export function renderPlanView(ctx: AppView, now: number): HTMLElement {
   const t = strings();
-  const view = el("section", { class: "plan-view" });
-  const prefs = store.planPrefs;
-  const shown: Record<PlanSection, boolean> = { week: prefs.showWeek, month: prefs.showMonth, deadline: prefs.showDeadlines };
-  const sections = prefs.sectionOrder.filter((section) => shown[section]);
-
+  const view = el("section", { class: "todo-view" });
   view.append(
     el(
       "div",
       { class: "view-head" },
-      el("div", { class: "view-titles" }, el("h2", { class: "view-title" }, t.plan.title), el("p", { class: "view-sub" }, t.plan.subtitle)),
-      iconButton("settings", t.planSettings.title, () => void openPlanSettings(ctx)),
+      el("div", { class: "view-titles" }, el("h2", { class: "view-title" }, t.todo.title), el("p", { class: "view-sub" }, t.todo.subtitle)),
     ),
   );
 
-  if (sections.length === 0) {
-    const empty = el(
-      "div",
-      { class: "empty-box" },
-      el("nt-empty", { icon: "settings" }, t.plan.allHiddenTitle, el("span", { slot: "sub" }, t.plan.allHiddenText)),
-    );
-    empty.append(el("div", { class: "empty-action" }, el("nt-button", { variant: "tonal", type: "button", onClick: () => void openPlanSettings(ctx) }, t.plan.openSettings)));
+  const groups = buildTodoGroups(store.tasks, store.foldersData, { now, hiddenFolderIds: hiddenTodoFolderIds() });
+  const pending: Promise<void>[] = [];
+
+  if (groups.length === 0) {
+    const empty = el("div", { class: "empty-box" }, el("nt-empty", { icon: "list" }, t.todo.emptyTitle, el("span", { slot: "sub" }, t.todo.emptyText)));
+    const add = el("nt-button", { variant: "tonal", type: "button", onClick: () => void openNewTodo(ctx) }, t.todo.add);
+    empty.append(el("div", { class: "empty-action" }, add));
     view.append(empty);
     return view;
   }
 
-  const plans = plansFromData();
-  for (const section of sections) view.append(renderSection(ctx, now, plans, section));
+  for (const group of groups) view.append(renderGroup(ctx, now, group, pending));
+
+  const add = el("nt-button", { class: "todo-add-btn", variant: "tonal", type: "button", onClick: () => void openNewTodo(ctx) });
+  add.append(el("nt-icon", { name: "plus", size: 18 }), el("span", {}, t.todo.add));
+  view.append(el("div", { class: "todo-add" }, add));
+
+  if (pending.length) void Promise.all(pending).catch(() => undefined);
   return view;
 }

@@ -1,8 +1,10 @@
 /** Backup and merge, in the shape Tally's own backups have (schema version 2) so either side can read the other's.
  *
- * Export: categories, sessions, plans, prefs, plan preferences, tombstones.
- * Import: records merge by their Tally id (kept in the hidden record's meta / the plan map), the newer `updatedAt`
- * winning; categories merge by id or name; preferences move only to a newer copy.
+ * Export: categories, sessions, prefs; `plans`, `planPrefs` and `tombstones` stay as empty placeholders so older
+ * importers (and Tally) still accept the file — the plugin no longer has plans of its own.
+ * Import: records merge by their Tally id (kept in the hidden record's meta), the newer `updatedAt` winning; a
+ * backup's plans become ordinary NextTodo todos in the import folder, merged by the plan map; categories merge by
+ * id or name; preferences move only to a newer copy.
  */
 
 import { exportHex } from "./colors";
@@ -10,21 +12,21 @@ import { dateKey, dayStart } from "./date";
 import { strings } from "./i18n";
 import {
   defaultCategoryId,
-  exportPlanId,
   importPlansBulk,
   importSessionsBulk,
-  planTaskForOriginal,
-  plansFromData,
+  planTodoIdForOriginal,
   rewriteImportedPlansBulk,
   rewriteSessionsBulk,
   saveCategories,
-  savePlanPrefs,
   savePrefs,
   sessionsSorted,
   store,
 } from "./store";
-import type { Category, CategoryId, PlanSection, Session } from "./types";
-import { PLAN_SECTIONS } from "./types";
+import type { Category, CategoryId, Session } from "./types";
+
+/** The section a Tally plan was in; only read when turning imported plans into todos. */
+type SnapshotPlanSection = "week" | "month" | "deadline";
+const PLAN_SECTIONS: readonly SnapshotPlanSection[] = ["week", "month", "deadline"];
 
 export interface SnapshotCategory {
   id: string;
@@ -51,7 +53,7 @@ export interface SnapshotSession {
 
 export interface SnapshotPlan {
   id: string;
-  section: PlanSection;
+  section: SnapshotPlanSection;
   title: string;
   category: string;
   periodStart: number | null;
@@ -68,7 +70,7 @@ export interface TallySnapshot {
   sessions: SnapshotSession[];
   plans: SnapshotPlan[];
   prefs: { lastCategory: string; updatedAt?: number };
-  planPrefs: { showWeek: boolean; showMonth: boolean; showDeadlines: boolean; sectionOrder: PlanSection[]; updatedAt?: number };
+  planPrefs: { showWeek: boolean; showMonth: boolean; showDeadlines: boolean; sectionOrder: SnapshotPlanSection[]; updatedAt?: number };
   tombstones: { plans: Record<string, number> };
 }
 
@@ -84,7 +86,7 @@ function isCategoryIdText(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 128 && !/[\u0000-\u001f]/.test(value);
 }
 
-function isSection(value: unknown): value is PlanSection {
+function isSection(value: unknown): value is SnapshotPlanSection {
   return (PLAN_SECTIONS as readonly string[]).includes(value as string);
 }
 
@@ -178,25 +180,10 @@ export function buildSnapshot(): TallySnapshot {
       createdAt: session.createdAt,
       updatedAt: session.updatedAt,
     })),
-    plans: plansFromData().map((plan) => ({
-      id: exportPlanId(plan.id),
-      section: plan.section,
-      title: plan.title,
-      category: plan.category,
-      periodStart: plan.periodStart,
-      dueAt: plan.dueAt,
-      completedAt: plan.completedAt,
-      createdAt: plan.createdAt,
-      updatedAt: plan.updatedAt,
-    })),
+    // The plugin has no plans of its own any more; the empty fields keep the file readable by Tally and 1.0.x.
+    plans: [],
     prefs: { lastCategory: store.prefs.lastCategory, ...(store.prefs.updatedAt ? { updatedAt: store.prefs.updatedAt } : {}) },
-    planPrefs: {
-      showWeek: store.planPrefs.showWeek,
-      showMonth: store.planPrefs.showMonth,
-      showDeadlines: store.planPrefs.showDeadlines,
-      sectionOrder: [...store.planPrefs.sectionOrder],
-      ...(store.planPrefs.updatedAt ? { updatedAt: store.planPrefs.updatedAt } : {}),
-    },
+    planPrefs: { showWeek: true, showMonth: true, showDeadlines: true, sectionOrder: [...PLAN_SECTIONS] },
     tombstones: { plans: {} },
   };
 }
@@ -243,7 +230,8 @@ export function exportFileName(prefix: "backup" | "sessions", extension: "json" 
 
 export interface MergeCounts {
   sessions: number;
-  plans: number;
+  /** Plans from the backup that became NextTodo todos. */
+  todos: number;
 }
 
 function cleanLabel(label: string): string {
@@ -352,7 +340,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
   });
 
   const fresh: { activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId: string }[] = [];
-  const newer: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string }[] = [];
+  const newer: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string; taskId?: string }[] = [];
   const seenNew = new Set<string>();
   for (const incoming of snapshot.sessions) {
     const activity = incoming.activity.trim();
@@ -369,6 +357,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
           startedAt,
           endedAt,
           originalId: existing.originalId ?? (incoming.id !== existing.id ? incoming.id : undefined),
+          ...(existing.taskId ? { taskId: existing.taskId } : {}),
         });
       }
       continue;
@@ -381,9 +370,8 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
   if (fresh.length) await importSessionsBulk(fresh);
   if (newer.length) await rewriteSessionsBulk(newer);
 
-  // ---- plans: work out what changes first, then write in batches
-  const existingPlans = plansFromData();
-  const planById = new Map(existingPlans.map((plan) => [plan.id, plan]));
+  // ---- plans in the backup: they become ordinary todos in the import folder
+  const tasksById = new Map(store.tasks.map((task) => [task.id, task]));
   const freshPlans: Parameters<typeof importPlansBulk>[0][number][] = [];
   const newerPlans: Parameters<typeof rewriteImportedPlansBulk>[0][number][] = [];
   const seenPlans = new Set<string>();
@@ -392,11 +380,11 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
     if (!title || seenPlans.has(incoming.id)) continue;
     seenPlans.add(incoming.id);
     const category = categoryFor(incoming.category);
-    const mappedId = planTaskForOriginal(incoming.id) ?? (planById.has(incoming.id) ? incoming.id : undefined);
-    const existing = mappedId ? planById.get(mappedId) : undefined;
+    const mappedId = planTodoIdForOriginal(incoming.id) ?? (tasksById.has(incoming.id) ? incoming.id : undefined);
+    const existing = mappedId ? tasksById.get(mappedId) : undefined;
 
     if (existing) {
-      if (incoming.updatedAt > existing.updatedAt) {
+      if (incoming.updatedAt > existing.updated_at) {
         newerPlans.push({
           id: existing.id,
           section: incoming.section,
@@ -410,7 +398,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
       continue;
     }
 
-    // Imported under a fresh id; the original one is kept in the plan map.
+    // Imported under a fresh id; the original one is kept in the plan map for the next import to merge.
     freshPlans.push({
       originalId: incoming.id,
       section: incoming.section,
@@ -423,7 +411,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
   }
   if (newerPlans.length) await rewriteImportedPlansBulk(newerPlans);
   if (freshPlans.length) await importPlansBulk(freshPlans);
-  const plansMerged = freshPlans.length + newerPlans.length;
+  const todosMerged = freshPlans.length + newerPlans.length;
 
   // ---- preferences: only a newer copy replaces what is here
   const backupPrefsAt = snapshot.prefs.updatedAt ?? 0;
@@ -433,22 +421,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
       await savePrefs({ ...store.prefs, lastCategory: wanted, updatedAt: backupPrefsAt });
     }
   }
-  const backupPlanPrefsAt = snapshot.planPrefs.updatedAt ?? 0;
-  if (backupPlanPrefsAt > (store.planPrefs.updatedAt ?? 0)) {
-    const order: PlanSection[] = [];
-    for (const section of snapshot.planPrefs.sectionOrder) {
-      if (isSection(section) && !order.includes(section)) order.push(section);
-    }
-    for (const section of PLAN_SECTIONS) if (!order.includes(section)) order.push(section);
-    await savePlanPrefs({
-      showWeek: snapshot.planPrefs.showWeek,
-      showMonth: snapshot.planPrefs.showMonth,
-      showDeadlines: snapshot.planPrefs.showDeadlines,
-      sectionOrder: order,
-    });
-  }
-
-  return { sessions: fresh.length + newer.length, plans: plansMerged };
+  return { sessions: fresh.length + newer.length, todos: todosMerged };
 }
 
 /** Time records for a day, used by calendar marks. */

@@ -20,21 +20,15 @@ const state = { activity: "", category: "other" as CategoryId };
 interface Stretch {
   startedAt: number;
   endedAt: number;
-  fromPlan: boolean;
   fromTask: boolean;
 }
 
 /** The stretch being recorded: the pending timer, or the session being edited. */
 function stretch(): Stretch | null {
-  if (editing) return { startedAt: editing.startedAt, endedAt: editing.endedAt, fromPlan: false, fromTask: false };
+  if (editing) return { startedAt: editing.startedAt, endedAt: editing.endedAt, fromTask: false };
   const timer = store.timer;
   if (timer.status !== "pending") return null;
-  return {
-    startedAt: timer.startedAt,
-    endedAt: timer.endedAt,
-    fromPlan: !!timer.prefill?.planId,
-    fromTask: !!timer.prefill?.taskId && !timer.prefill?.planId,
-  };
+  return { startedAt: timer.startedAt, endedAt: timer.endedAt, fromTask: !!timer.prefill?.taskId };
 }
 
 function draw(): void {
@@ -95,8 +89,8 @@ function draw(): void {
   const view = el("div", { class: "dlg" });
   view.append(el("p", { class: "dlg-sub" }, t.record.subtitle(formatDuration(data.endedAt - data.startedAt), formatClockTime(data.startedAt), formatClockTime(data.endedAt))));
 
-  if (!editing && (data.fromPlan || data.fromTask)) {
-    view.append(el("p", { class: "dlg-hint dlg-hint-row" }, icon(data.fromPlan ? "flag" : "list", 15), el("span", {}, data.fromPlan ? t.record.planHint : t.record.taskHint)));
+  if (!editing && data.fromTask) {
+    view.append(el("p", { class: "dlg-hint dlg-hint-row" }, icon("list", 15), el("span", {}, t.record.taskHint)));
   }
 
   const field = el("label", { class: "field" }, el("span", {}, t.record.activityLabel), input);
@@ -136,7 +130,14 @@ function draw(): void {
     paintSave();
     try {
       if (editing) {
-        await updateSession({ id: editing.id, activity, category: state.category, startedAt: editing.startedAt, originalId: editing.originalId });
+        await updateSession({
+          id: editing.id,
+          activity,
+          category: state.category,
+          startedAt: editing.startedAt,
+          originalId: editing.originalId,
+          ...(editing.taskId ? { taskId: editing.taskId } : {}),
+        });
         await nt.ui.close({ saved: true, id: editing.id });
       } else {
         const session = await savePending(activity, state.category);

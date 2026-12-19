@@ -3,29 +3,25 @@
  * Where the data lives:
  * - Time records are completed tasks in the plugin's own hidden folder, their exact start and category in the
  *   task's description (JSON). They scale past the plugin storage cap, import in batches and sync as tasks do.
- * - Plans are tasks in three plugin folders of their own (edit): weekly and monthly plans start on their Monday or
- *   first of the month; a deadline has its due date.
- * - Only preferences, categories and the timer sit in `nt.storage`.
+ * - The Plan tab's todos are the user's own NextTodo tasks: read from `nt.data()` and written with `nt.apply`
+ *   (ticked done, new ones made) — nothing of them is stored in the plugin.
+ * - Only preferences, categories, per-task category memory, the import map and the timer sit in `nt.storage`.
  */
 
-import type { Folder, FolderColor, FolderIcon, Json, PluginOp, Task } from "@nexttodo/plugin";
-import { dateKey, dayStart, parseDateKey, PLAN_FUTURE_PERIODS, startOfMonth, startOfWeekMonday, todayKey } from "./date";
+import type { Folder, Json, PluginOp, Task } from "@nexttodo/plugin";
+import { dateKey, dayStart, parseDateKey, todayKey } from "./date";
 import { strings } from "./i18n";
 import type {
   Category,
   CategoryId,
   CategoryLookup,
   CategoryState,
-  PlanItem,
-  PlanPrefs,
-  PlanSection,
   Prefill,
   Prefs,
   Session,
   StoredFolders,
   TimerState,
 } from "./types";
-import { PLAN_SECTIONS } from "./types";
 
 type DataTask = Task & { status: "ready" | "waiting" | "paused" | "done" | "dropped" };
 
@@ -35,11 +31,14 @@ const stored = (value: unknown) => value as unknown as NonNullable<Json>;
 const KEYS = {
   categories: "categories",
   prefs: "prefs",
-  planPrefs: "plan-prefs",
   folders: "folders",
-  planCats: "plan-cats",
+  taskCats: "task-cats",
+  importsFolder: "imports-folder",
   planMap: "plan-map",
   timer: "timer",
+  /** Left by versions up to 1.0.x: read once for migration, then removed. */
+  legacyPlanCats: "plan-cats",
+  legacyPlanPrefs: "plan-prefs",
 } as const;
 
 export const DEFAULT_CATEGORY_ID = "other";
@@ -62,25 +61,8 @@ function seedCategories(): Category[] {
   }));
 }
 
-const FOLDER_ALIASES: Record<"sessions" | PlanSection, string[]> = {
-  sessions: ["时间记录", "Time log"],
-  week: ["周计划", "Weekly plans", "Week plans"],
-  month: ["月计划", "Monthly plans", "Month plans"],
-  deadline: ["Deadline", "Deadlines", "截止"],
-};
-
-function folderName(kind: "sessions" | PlanSection): string {
-  const t = strings();
-  if (kind === "sessions") return nt.context.language === "en" ? "Time log" : "时间记录";
-  if (kind === "deadline") return "Deadline";
-  return kind === "week" ? t.plan.week : t.plan.month;
-}
-
-const FOLDER_LOOK: Record<"week" | "month" | "deadline", { color: FolderColor; icon: FolderIcon }> = {
-  week: { color: "blue", icon: "flag" },
-  month: { color: "orange", icon: "target" },
-  deadline: { color: "red", icon: "rocket" },
-};
+const SESSION_FOLDER_NAMES = ["时间记录", "Time log"];
+const IMPORT_FOLDER_NAMES = ["时间账本导入", "Time ledger import"];
 
 export const store = {
   loaded: false,
@@ -88,17 +70,14 @@ export const store = {
   sessions: new Map<string, Session>(),
   timer: { status: "idle" } as TimerState,
   prefs: { lastCategory: DEFAULT_CATEGORY_ID } as Prefs,
-  planPrefs: defaultPlanPrefs(),
   folders: {} as StoredFolders,
-  planCats: {} as Record<string, CategoryId>,
+  /** The category each todo was last timed in, by task id. */
+  taskCats: {} as Record<string, CategoryId>,
+  /** A Tally backup's plan id → the NextTodo todo it became, so importing the same backup merges. */
   planMap: {} as Record<string, string>,
   tasks: [] as DataTask[],
   foldersData: [] as Folder[],
 };
-
-export function defaultPlanPrefs(): PlanPrefs {
-  return { showWeek: true, showMonth: true, showDeadlines: true, sectionOrder: [...PLAN_SECTIONS] };
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -199,7 +178,7 @@ export function resolveCategory(id: CategoryId): Category {
   return store.categories.find((category) => category.id === id) ?? fallbackCategory(id);
 }
 
-/** Categories past records or plans point at, kept so history still resolves after a delete. */
+/** Categories past records or todos point at, kept so history still resolves after a delete. */
 function ensureReferencedCategories(): void {
   const known = new Set(store.categories.map((category) => category.id));
   let added = false;
@@ -211,7 +190,7 @@ function ensureReferencedCategories(): void {
     }
   };
   store.sessions.forEach((session) => refer(session.category));
-  Object.values(store.planCats).forEach(refer);
+  Object.values(store.taskCats).forEach(refer);
   if (added) store.categories = sortCategories(store.categories);
 }
 
@@ -228,7 +207,7 @@ export async function saveCategories(next: Category[]): Promise<void> {
   store.categories = sorted;
 }
 
-/** The category a new record or plan starts in: the one suggested, else the last used, else the fallback. */
+/** The category a new record or todo timing starts in: the one suggested, else the last used, else the fallback. */
 export function preferredCategory(preferred?: CategoryId): CategoryId {
   for (const candidate of [preferred, store.prefs.lastCategory]) {
     if (candidate && store.categories.some((category) => category.id === candidate && !category.deleted && !category.archived)) return candidate;
@@ -321,6 +300,8 @@ interface SessionMeta {
   s: number;
   /** Category id. */
   c: string;
+  /** The NextTodo todo this stretch was timed from. */
+  t?: string;
   /** The id a Tally backup gave it. */
   o?: string;
 }
@@ -334,7 +315,13 @@ function parseMeta(description: string): SessionMeta | null {
     return null;
   }
   if (!isRecord(parsed) || parsed.v !== 1 || !isFiniteNumber(parsed.s) || typeof parsed.c !== "string") return null;
-  return { v: 1, s: parsed.s, c: parsed.c, ...(typeof parsed.o === "string" && parsed.o ? { o: parsed.o } : {}) };
+  return {
+    v: 1,
+    s: parsed.s,
+    c: parsed.c,
+    ...(typeof parsed.t === "string" && parsed.t ? { t: parsed.t } : {}),
+    ...(typeof parsed.o === "string" && parsed.o ? { o: parsed.o } : {}),
+  };
 }
 
 function metaText(meta: SessionMeta): string {
@@ -348,6 +335,7 @@ function sessionFromTask(task: DataTask): Session | null {
   return {
     id: task.id,
     ...(meta.o ? { originalId: meta.o } : {}),
+    ...(meta.t ? { taskId: meta.t } : {}),
     activity: task.title,
     category: meta.c,
     startedAt: meta.s,
@@ -365,7 +353,7 @@ function ownFolders(access: "edit" | "view" | "hidden"): Folder[] {
 function sessionFolderIds(): Set<string> {
   const ids = new Set<string>();
   for (const folder of ownFolders("hidden")) {
-    if (folder.id === store.folders.sessions || FOLDER_ALIASES.sessions.includes(folder.name)) ids.add(folder.id);
+    if (folder.id === store.folders.sessions || SESSION_FOLDER_NAMES.includes(folder.name)) ids.add(folder.id);
   }
   if (store.folders.sessions) ids.add(store.folders.sessions);
   return ids;
@@ -394,7 +382,7 @@ async function ensureSessionsFolder(): Promise<{ id: string; created: boolean }>
     (folder) =>
       folder.plugin?.id === nt.context.plugin &&
       folder.plugin.access === "hidden" &&
-      (folder.id === store.folders.sessions || FOLDER_ALIASES.sessions.includes(folder.name)),
+      (folder.id === store.folders.sessions || SESSION_FOLDER_NAMES.includes(folder.name)),
   );
   if (existing) {
     if (store.folders.sessions !== existing.id) {
@@ -417,7 +405,7 @@ function cleanFolders(folders: StoredFolders): Json {
 }
 
 /** Adds a finished record. `startedAt` and `endedAt` come from the wall clock; the id is the timer's. */
-export async function createSession(input: { id?: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string }): Promise<Session> {
+export async function createSession(input: { id?: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string; taskId?: string }): Promise<Session> {
   const activity = input.activity.trim();
   if (!activity) throw new Error("invalid: empty activity");
   const startedAt = Math.min(input.startedAt, input.endedAt);
@@ -438,7 +426,7 @@ export async function createSession(input: { id?: string; activity: string; cate
     id,
     title: activity,
     folder_id: folder.id,
-    description: metaText({ v: 1, s: startedAt, c: input.category, ...(input.originalId ? { o: input.originalId } : {}) }),
+    description: metaText({ v: 1, s: startedAt, c: input.category, ...(input.taskId ? { t: input.taskId } : {}), ...(input.originalId ? { o: input.originalId } : {}) }),
     done: true,
     done_at: endedAt,
   });
@@ -489,7 +477,7 @@ export async function importSessionsBulk(inputs: { activity: string; category: C
 }
 
 /** Rewrites records in full, times included; for merging a backup whose copies are newer. One batch per write. */
-export async function rewriteSessionsBulk(inputs: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string }[]): Promise<void> {
+export async function rewriteSessionsBulk(inputs: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string; taskId?: string }[]): Promise<void> {
   const ops: PluginOp[] = [];
   for (const input of inputs) {
     const activity = input.activity.trim();
@@ -500,7 +488,7 @@ export async function rewriteSessionsBulk(inputs: { id: string; activity: string
       op: "task.update",
       id: input.id,
       title: activity,
-      description: metaText({ v: 1, s: startedAt, c: input.category, ...(input.originalId ? { o: input.originalId } : {}) }),
+      description: metaText({ v: 1, s: startedAt, c: input.category, ...(input.taskId ? { t: input.taskId } : {}), ...(input.originalId ? { o: input.originalId } : {}) }),
       done: true,
       done_at: endedAt,
     });
@@ -511,7 +499,7 @@ export async function rewriteSessionsBulk(inputs: { id: string; activity: string
 }
 
 /** Changes an existing record's activity and category; its times stay. */
-export async function updateSession(input: { id: string; activity: string; category: CategoryId; startedAt: number; originalId?: string }): Promise<void> {
+export async function updateSession(input: { id: string; activity: string; category: CategoryId; startedAt: number; originalId?: string; taskId?: string }): Promise<void> {
   const activity = input.activity.trim();
   if (!activity) throw new Error("invalid: empty activity");
   await nt.apply([
@@ -519,7 +507,7 @@ export async function updateSession(input: { id: string; activity: string; categ
       op: "task.update",
       id: input.id,
       title: activity,
-      description: metaText({ v: 1, s: input.startedAt, c: input.category, ...(input.originalId ? { o: input.originalId } : {}) }),
+      description: metaText({ v: 1, s: input.startedAt, c: input.category, ...(input.taskId ? { t: input.taskId } : {}), ...(input.originalId ? { o: input.originalId } : {}) }),
     },
   ]);
   await refreshData();
@@ -538,7 +526,6 @@ export function cleanPrefill(prefill: Prefill | undefined): Prefill | undefined 
     activity,
     category,
     ...(prefill.taskId ? { taskId: prefill.taskId } : {}),
-    ...(prefill.planId ? { planId: prefill.planId } : {}),
   };
 }
 
@@ -596,17 +583,20 @@ export async function savePending(activity: string, category: CategoryId): Promi
   if (timer.status !== "pending") throw new Error("conflict: no pending record");
   const trimmed = activity.trim();
   if (!trimmed) throw new Error("invalid: empty activity");
+  const taskId = timer.prefill?.taskId;
   const session = await createSession({
     id: timer.id,
     activity: trimmed,
     category,
     startedAt: timer.startedAt,
     endedAt: timer.endedAt,
+    ...(taskId ? { taskId } : {}),
   });
   if (store.timer.status === "pending" && store.timer.id === timer.id) {
     await writeTimer({ status: "idle" });
   }
   await savePrefs({ lastCategory: category, updatedAt: Date.now() });
+  if (taskId) await rememberTaskCategory(taskId, category).catch(() => undefined);
   return session;
 }
 
@@ -622,141 +612,105 @@ export async function setShowCalendarMarks(on: boolean): Promise<void> {
   await savePrefs({ ...store.prefs, showCalendarMarks: on, updatedAt: Date.now() });
 }
 
-// ---------------------------------------------------------------- plans as tasks
+// ---------------------------------------------------------------- todos
 
-/** Finds (or creates) the three plan folders. Folders live at the root, readable and editable by the user. */
-export async function ensurePlanFolders(): Promise<Record<PlanSection, string>> {
-  const own = ownFolders("edit");
-  const result: Record<PlanSection, string> = { week: "", month: "", deadline: "" };
-  const ops: PluginOp[] = [];
-  let foldersChanged = false;
+type DataFolder = Folder;
 
-  for (const section of PLAN_SECTIONS) {
-    const storedId = store.folders[section];
-    const found =
-      own.find((folder) => folder.id === storedId) ??
-      own.find((folder) => FOLDER_ALIASES[section].includes(folder.name));
-    if (found) {
-      result[section] = found.id;
-      if (store.folders[section] !== found.id) foldersChanged = true;
-    } else {
-      const id = nt.id();
-      ops.push({ op: "folder.create", id, name: folderName(section), access: "edit", color: FOLDER_LOOK[section as "week" | "month" | "deadline"].color, icon: FOLDER_LOOK[section as "week" | "month" | "deadline"].icon });
-      result[section] = id;
-      foldersChanged = true;
+/** The ids of the plugin's hidden folders holding time records: their tasks are never shown as todos. */
+export function hiddenTodoFolderIds(): Set<string> {
+  return sessionFolderIds();
+}
+
+/** The category a todo was last timed in, when it still names a category in use. */
+export function taskCategoryFor(taskId: string): CategoryId | undefined {
+  const remembered = store.taskCats[taskId];
+  if (!remembered) return undefined;
+  return store.categories.some((category) => category.id === remembered && !category.deleted) ? remembered : undefined;
+}
+
+async function saveTaskCategories(next: Record<string, CategoryId>): Promise<void> {
+  await nt.storage.set(KEYS.taskCats, stored(next));
+  store.taskCats = next;
+}
+
+/** Remembers the category a todo was just timed in, so timing it again starts there. */
+export async function rememberTaskCategory(taskId: string, category: CategoryId): Promise<void> {
+  if (!taskId || store.taskCats[taskId] === category) return;
+  await saveTaskCategories({ ...store.taskCats, [taskId]: category });
+}
+
+/** Creates a todo in the user's own NextTodo; no folder puts it at the root. Needs `write`. */
+export async function createTodo(input: { title: string; folderId?: string | null; dueDate?: string | null }): Promise<string> {
+  const title = input.title.trim().slice(0, 200);
+  if (!title) throw new Error("invalid: empty title");
+  const dueDate = input.dueDate && Number.isFinite(parseDateKey(input.dueDate)) ? input.dueDate : null;
+  const id = nt.id();
+  const op: Extract<PluginOp, { op: "task.create" }> = {
+    op: "task.create",
+    id,
+    title,
+    ...(input.folderId ? { folder_id: input.folderId } : {}),
+    ...(dueDate ? { due: { date: dueDate } } : {}),
+  };
+  await nt.apply([op]);
+  await refreshData();
+  return id;
+}
+
+/** Ticks a todo done, or puts it back. A repeating todo counts its next due date from today. */
+export async function setTodoDone(taskId: string, done: boolean): Promise<void> {
+  const task = store.tasks.find((item) => item.id === taskId);
+  const repeats = !!task?.due && task.due.repeat !== undefined && task.due.repeat !== null;
+  const op: Extract<PluginOp, { op: "task.update" }> = {
+    op: "task.update",
+    id: taskId,
+    done,
+    ...(done && repeats ? { today: todayKey() } : {}),
+  };
+  await nt.apply([op]);
+  await refreshData();
+}
+
+export interface TodoFolderOption {
+  /** Empty string means the root, no folder. */
+  id: string;
+  label: string;
+}
+
+/** Folders a new todo may go into: every folder the user can see except the plugin's hidden ones, as paths. */
+export function todoFolderOptions(): TodoFolderOption[] {
+  const folders = store.foldersData.filter((folder) => folder.plugin?.access !== "hidden");
+  const byParent = new Map<string | null, DataFolder[]>();
+  for (const folder of folders) {
+    const key = folder.parent_id ?? null;
+    const list = byParent.get(key) ?? [];
+    list.push(folder);
+    byParent.set(key, list);
+  }
+  for (const list of byParent.values()) list.sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.created_at - b.created_at));
+  const out: TodoFolderOption[] = [];
+  const seen = new Set<string>();
+  const walk = (parent: string | null, prefix: string) => {
+    for (const folder of byParent.get(parent) ?? []) {
+      if (seen.has(folder.id)) continue;
+      seen.add(folder.id);
+      const label = prefix ? `${prefix} / ${folder.name}` : folder.name;
+      out.push({ id: folder.id, label });
+      walk(folder.id, label);
     }
-  }
-
-  if (ops.length) await nt.apply(ops);
-  if (foldersChanged) {
-    store.folders = { ...store.folders, ...result };
-    await nt.storage.set(KEYS.folders, stored(cleanFolders(store.folders)));
-  }
-  if (ops.length) await refreshData();
-  return result;
+  };
+  walk(null, "");
+  return out;
 }
 
-/** The three plan folders as they currently stand, with no writes. */
-export function currentPlanFolders(): Partial<Record<PlanSection, string>> {
-  const own = ownFolders("edit");
-  const result: Partial<Record<PlanSection, string>> = {};
-  for (const section of PLAN_SECTIONS) {
-    const storedId = store.folders[section];
-    const found = own.find((folder) => folder.id === storedId) ?? own.find((folder) => FOLDER_ALIASES[section].includes(folder.name));
-    if (found) result[section] = found.id;
-  }
-  return result;
-}
+// ---------------------------------------------------------------- plans coming in with a backup
 
-export function plansFromData(): PlanItem[] {
-  const folderToSection = new Map<string, PlanSection>();
-  const folders = currentPlanFolders();
-  for (const section of PLAN_SECTIONS) {
-    const id = folders[section];
-    if (id) folderToSection.set(id, section);
-  }
-  const plans: PlanItem[] = [];
-  store.tasks.forEach((task) => {
-    if (!task.folder_id) return;
-    const section = folderToSection.get(task.folder_id);
-    if (!section || task.dropped) return;
-    const created = task.created_at;
-    let periodStart: number | null = null;
-    let dueAt: number | null = null;
-    if (section === "deadline") {
-      const parsed = task.due ? parseDateKey(task.due.date) : Number.NaN;
-      dueAt = Number.isFinite(parsed) ? parsed : dayStart(created);
-    } else if (section === "week") {
-      const parsed = task.start ? parseDateKey(task.start) : Number.NaN;
-      periodStart = startOfWeekMonday(Number.isFinite(parsed) ? parsed : dayStart(created));
-    } else {
-      const parsed = task.start ? parseDateKey(task.start) : Number.NaN;
-      periodStart = startOfMonth(Number.isFinite(parsed) ? parsed : dayStart(created));
-    }
-    plans.push({
-      id: task.id,
-      section,
-      title: task.title,
-      category: store.planCats[task.id] ?? defaultCategoryId(),
-      periodStart,
-      dueAt,
-      completedAt: task.done_at,
-      createdAt: task.created_at,
-      updatedAt: task.updated_at,
-    });
-  });
-  return plans;
-}
+/** The sections a Tally plan had; kept only to turn imported plans into todos. */
+export type ImportedPlanSection = "week" | "month" | "deadline";
 
-export function plansForPeriod(items: readonly PlanItem[], section: PlanSection, periodStart: number): PlanItem[] {
-  return items.filter((item) => item.section === section && item.periodStart === periodStart);
-}
-
-/** Finished plans sink to the bottom; deadlines sort by the day due, then creation. */
-export function sortPlans(items: readonly PlanItem[], section: PlanSection): PlanItem[] {
-  return [...items].sort((a, b) => {
-    const aDone = a.completedAt !== null;
-    const bDone = b.completedAt !== null;
-    if (aDone !== bDone) return aDone ? 1 : -1;
-    if (section === "deadline") {
-      const aDue = a.dueAt ?? Number.MAX_SAFE_INTEGER;
-      const bDue = b.dueAt ?? Number.MAX_SAFE_INTEGER;
-      if (aDue !== bDue) return aDue - bDue;
-    }
-    return a.createdAt - b.createdAt || a.id.localeCompare(b.id);
-  });
-}
-
-export function planProgress(items: readonly PlanItem[]): { total: number; completed: number; percent: number } {
-  const total = items.length;
-  const completed = items.filter((item) => item.completedAt !== null).length;
-  return { total, completed, percent: total > 0 ? Math.round((completed / total) * 100) : 0 };
-}
-
-export function planTaskForOriginal(originalId: string): string | undefined {
-  return store.planMap[originalId];
-}
-
-/** The id a plan is exported under: the one it had in the Tally backup it came from, or its own. */
-export function exportPlanId(taskId: string): string {
-  for (const [original, mapped] of Object.entries(store.planMap)) {
-    if (mapped === taskId) return original;
-  }
-  return taskId;
-}
-
-/** Leaves a plan map entry pointing at nothing (the plan was deleted). */
-export async function forgetPlanMapping(originalId: string): Promise<void> {
-  if (!(originalId in store.planMap)) return;
-  const next = { ...store.planMap };
-  delete next[originalId];
-  await nt.storage.set(KEYS.planMap, stored(next));
-  store.planMap = next;
-}
-
-export interface PlanImport {
+export interface PlanTodoImport {
   originalId: string;
-  section: PlanSection;
+  section: ImportedPlanSection;
   title: string;
   category: CategoryId;
   periodStart: number | null;
@@ -764,12 +718,47 @@ export interface PlanImport {
   completedAt: number | null;
 }
 
-/** Creates plans from a backup, keeping their original ids in the map; one read at the end. */
-export async function importPlansBulk(inputs: readonly PlanImport[]): Promise<void> {
+/** The todo a Tally backup's plan became, while it still exists. */
+export function planTodoIdForOriginal(originalId: string): string | undefined {
+  const id = store.planMap[originalId];
+  return id && store.tasks.some((task) => task.id === id) ? id : undefined;
+}
+
+function importedPlanFolder(): DataFolder | undefined {
+  const own = ownFolders("edit");
+  const storedId = store.folders.imports;
+  return own.find((folder) => folder.id === storedId) ?? own.find((folder) => IMPORT_FOLDER_NAMES.includes(folder.name));
+}
+
+/** Finds (or makes) the plain folder imported plans become todos in. */
+async function ensureImportedFolder(): Promise<string> {
+  const existing = importedPlanFolder();
+  if (existing) {
+    if (store.folders.imports !== existing.id) {
+      store.folders = { ...store.folders, imports: existing.id };
+      await nt.storage.set(KEYS.folders, stored(cleanFolders(store.folders)));
+    }
+    return existing.id;
+  }
+  const id = nt.id();
+  await nt.apply([{ op: "folder.create", id, name: nt.context.language === "en" ? "Time ledger import" : "时间账本导入", access: "edit", color: "gray", icon: "file" }]);
+  store.folders = { ...store.folders, imports: id };
+  await nt.storage.set(KEYS.folders, stored(cleanFolders(store.folders)));
+  await refreshData();
+  return id;
+}
+
+function planDates(section: ImportedPlanSection, periodStart: number | null, dueAt: number | null): { due?: { date: string }; start?: string } {
+  if (section === "deadline") return { due: { date: dateKey(dueAt ?? dayStart(Date.now())) } };
+  return { start: dateKey(periodStart ?? dayStart(Date.now())) };
+}
+
+/** Creates todos from a backup's plans in the import folder, keeping the original ids in the plan map. */
+export async function importPlansBulk(inputs: readonly PlanTodoImport[]): Promise<void> {
   const valid = inputs.filter((input) => input.title.trim().length > 0);
   if (valid.length === 0) return;
-  const folders = await ensurePlanFolders();
-  const planCats = { ...store.planCats };
+  const folderId = await ensureImportedFolder();
+  const taskCats = { ...store.taskCats };
   const planMap = { ...store.planMap };
   const ops: PluginOp[] = [];
   for (const input of valid) {
@@ -777,144 +766,46 @@ export async function importPlansBulk(inputs: readonly PlanImport[]): Promise<vo
     ops.push({
       op: "task.create",
       id,
-      title: input.title.trim(),
-      folder_id: folders[input.section],
-      ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
+      title: input.title.trim().slice(0, 200),
+      folder_id: folderId,
+      ...planDates(input.section, input.periodStart, input.dueAt),
       ...(input.completedAt !== null ? { done: true, done_at: input.completedAt } : {}),
     });
-    planCats[id] = input.category;
+    taskCats[id] = input.category;
     planMap[input.originalId] = id;
   }
   for (let index = 0; index < ops.length; index += 100) await nt.apply(ops.slice(index, index + 100));
-  await nt.storage.set(KEYS.planCats, stored(planCats));
-  store.planCats = planCats;
+  await nt.storage.set(KEYS.taskCats, stored(taskCats));
+  store.taskCats = taskCats;
   await nt.storage.set(KEYS.planMap, stored(planMap));
   store.planMap = planMap;
   await refreshData();
 }
 
-/** Rewrites imported plans' fields and completion in one go. */
+/** Rewrites imported todos whose backup copy is newer. */
 export async function rewriteImportedPlansBulk(
-  inputs: readonly { id: string; section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null; completedAt: number | null }[],
+  inputs: readonly { id: string; section: ImportedPlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null; completedAt: number | null }[],
 ): Promise<void> {
   const ops: PluginOp[] = [];
-  const planCats = { ...store.planCats };
+  const taskCats = { ...store.taskCats };
   for (const input of inputs) {
-    const title = input.title.trim();
+    const title = input.title.trim().slice(0, 200);
     if (!title) continue;
     ops.push({
       op: "task.update",
       id: input.id,
       title,
-      ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
+      ...planDates(input.section, input.periodStart, input.dueAt),
       done: input.completedAt !== null,
       ...(input.completedAt !== null ? { done_at: input.completedAt } : {}),
     });
-    planCats[input.id] = input.category;
+    taskCats[input.id] = input.category;
   }
   if (ops.length === 0) return;
   for (let index = 0; index < ops.length; index += 100) await nt.apply(ops.slice(index, index + 100));
-  await nt.storage.set(KEYS.planCats, stored(planCats));
-  store.planCats = planCats;
+  await nt.storage.set(KEYS.taskCats, stored(taskCats));
+  store.taskCats = taskCats;
   await refreshData();
-}
-
-async function savePlanCategory(taskId: string, category: CategoryId): Promise<void> {
-  const next = { ...store.planCats };
-  if (category) next[taskId] = category;
-  else delete next[taskId];
-  await nt.storage.set(KEYS.planCats, stored(next));
-  store.planCats = next;
-}
-
-export async function createPlan(input: { section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null }): Promise<string> {
-  const title = input.title.trim();
-  if (!title) throw new Error("invalid: empty title");
-  const folders = await ensurePlanFolders();
-  const id = nt.id();
-  const op: Extract<PluginOp, { op: "task.create" }> = {
-    op: "task.create",
-    id,
-    title,
-    folder_id: folders[input.section],
-    ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
-  };
-  await nt.apply([op]);
-  await savePlanCategory(id, input.category);
-  await refreshData();
-  return id;
-}
-
-export async function updatePlan(input: { id: string; section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null }): Promise<void> {
-  const title = input.title.trim();
-  if (!title) throw new Error("invalid: empty title");
-  await nt.apply([
-    {
-      op: "task.update",
-      id: input.id,
-      title,
-      ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
-    },
-  ]);
-  await savePlanCategory(input.id, input.category);
-  await refreshData();
-}
-
-export async function togglePlanDone(id: string, done: boolean): Promise<void> {
-  await nt.apply([{ op: "task.update", id, done }]);
-  await refreshData();
-}
-
-export async function deletePlan(id: string): Promise<void> {
-  await nt.apply([{ op: "task.delete", id }]);
-  if (id in store.planCats) await savePlanCategory(id, "");
-  for (const [original, mapped] of Object.entries(store.planMap)) {
-    if (mapped === id) await forgetPlanMapping(original);
-  }
-  await refreshData();
-}
-
-// ---------------------------------------------------------------- plan preferences
-
-function normalizeSectionOrder(value: unknown): PlanSection[] {
-  const order: PlanSection[] = [];
-  if (Array.isArray(value)) {
-    value.forEach((item) => {
-      if ((PLAN_SECTIONS as readonly string[]).includes(item as string) && !order.includes(item as PlanSection)) order.push(item as PlanSection);
-    });
-  }
-  PLAN_SECTIONS.forEach((section) => {
-    if (!order.includes(section)) order.push(section);
-  });
-  return order;
-}
-
-export function normalizePlanPrefs(value: unknown): PlanPrefs {
-  if (!isRecord(value) || typeof value.showWeek !== "boolean" || typeof value.showMonth !== "boolean" || typeof value.showDeadlines !== "boolean") {
-    return defaultPlanPrefs();
-  }
-  return {
-    showWeek: value.showWeek,
-    showMonth: value.showMonth,
-    showDeadlines: value.showDeadlines,
-    sectionOrder: normalizeSectionOrder(value.sectionOrder),
-    ...(isFiniteNumber(value.updatedAt) ? { updatedAt: value.updatedAt } : {}),
-  };
-}
-
-export async function savePlanPrefs(next: PlanPrefs): Promise<void> {
-  const normalized: PlanPrefs = { ...next, updatedAt: Date.now() };
-  await nt.storage.set(
-    KEYS.planPrefs,
-    stored({
-      showWeek: normalized.showWeek,
-      showMonth: normalized.showMonth,
-      showDeadlines: normalized.showDeadlines,
-      sectionOrder: normalized.sectionOrder,
-      ...(normalized.updatedAt ? { updatedAt: normalized.updatedAt } : {}),
-    }),
-  );
-  store.planPrefs = normalized;
 }
 
 // ---------------------------------------------------------------- loading
@@ -927,11 +818,20 @@ export async function refreshData(): Promise<void> {
   rebuildSessions();
 }
 
-function cleanPlanCats(value: unknown): Record<string, string> {
+function cleanStringMap(value: unknown): Record<string, string> {
   if (!isRecord(value)) return {};
   const out: Record<string, string> = {};
   Object.entries(value).forEach(([key, val]) => {
     if (typeof val === "string" && val) out[key] = val;
+  });
+  return out;
+}
+
+function cleanFoldersFromStorage(value: Record<string, unknown>): StoredFolders {
+  const out: StoredFolders = {};
+  (["sessions", "imports"] as const).forEach((key) => {
+    const v = value[key];
+    if (typeof v === "string" && v) out[key] = v;
   });
   return out;
 }
@@ -956,13 +856,23 @@ export function synchronize(): Promise<void> {
   return syncing;
 }
 
+/** Best-effort storage cleanup: a failure here must never stop the app from opening. */
+async function tidyStorage(run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch {
+    /* try again next time */
+  }
+}
+
 async function readAll(): Promise<void> {
-  const [categories, prefs, planPrefs, folders, planCats, planMap, timer] = await Promise.all([
+  const [categories, prefs, foldersRaw, taskCatsRaw, legacyPlanCats, legacyPlanPrefs, planMapRaw, timer] = await Promise.all([
     nt.storage.get(KEYS.categories),
     nt.storage.get(KEYS.prefs),
-    nt.storage.get(KEYS.planPrefs),
     nt.storage.get(KEYS.folders),
-    nt.storage.get(KEYS.planCats),
+    nt.storage.get(KEYS.taskCats),
+    nt.storage.get(KEYS.legacyPlanCats),
+    nt.storage.get(KEYS.legacyPlanPrefs),
     nt.storage.get(KEYS.planMap),
     nt.storage.get(KEYS.timer),
   ]);
@@ -971,10 +881,27 @@ async function readAll(): Promise<void> {
     isRecord(prefs) && typeof prefs.lastCategory === "string"
       ? { lastCategory: prefs.lastCategory, ...(prefs.showCalendarMarks === true ? { showCalendarMarks: true } : {}), ...(isFiniteNumber(prefs.updatedAt) ? { updatedAt: prefs.updatedAt } : {}) }
       : { lastCategory: DEFAULT_CATEGORY_ID };
-  store.planPrefs = normalizePlanPrefs(planPrefs);
-  store.folders = isRecord(folders) ? cleanFoldersFromStorage(folders) : {};
-  store.planCats = cleanPlanCats(planCats);
-  store.planMap = cleanStringMap(planMap);
+
+  const rawFolders = isRecord(foldersRaw) ? foldersRaw : {};
+  const folders = cleanFoldersFromStorage(rawFolders);
+  const legacyFolderKeys = "week" in rawFolders || "month" in rawFolders || "deadline" in rawFolders;
+  if (legacyFolderKeys) await tidyStorage(() => nt.storage.set(KEYS.folders, stored(cleanFolders(folders))));
+  store.folders = folders;
+
+  // 1.0.x kept a plan's category in `plan-cats`; it is the same memory for todos now, under `task-cats`.
+  let taskCats = cleanStringMap(taskCatsRaw);
+  if (Object.keys(taskCats).length === 0 && legacyPlanCats !== undefined) {
+    const legacy = cleanStringMap(legacyPlanCats);
+    if (Object.keys(legacy).length > 0) {
+      taskCats = legacy;
+      await tidyStorage(() => nt.storage.set(KEYS.taskCats, stored(taskCats)));
+    }
+  }
+  // Only touch keys that are really there: removing one that isn't can wake the host's data event for nothing.
+  if (legacyPlanCats !== undefined) await tidyStorage(() => nt.storage.remove(KEYS.legacyPlanCats));
+  if (legacyPlanPrefs !== undefined) await tidyStorage(() => nt.storage.remove(KEYS.legacyPlanPrefs));
+  store.taskCats = taskCats;
+  store.planMap = cleanStringMap(planMapRaw);
   store.timer = normalizeTimer(timer);
 
   const data = await nt.data();
@@ -982,45 +909,37 @@ async function readAll(): Promise<void> {
   store.foldersData = data.folders;
   rebuildSessions();
 
+  // Forget ids of tasks that are gone, so a deleted todo's memory doesn't linger; an imported plan that was
+  // deleted can be brought back by importing the backup again.
+  const alive = new Set(store.tasks.map((task) => task.id));
+  const keptCats: Record<string, CategoryId> = {};
+  let catsChanged = false;
+  for (const [id, category] of Object.entries(store.taskCats)) {
+    if (alive.has(id)) keptCats[id] = category;
+    else catsChanged = true;
+  }
+  if (catsChanged) {
+    store.taskCats = keptCats;
+    await tidyStorage(() => nt.storage.set(KEYS.taskCats, stored(keptCats)));
+  }
+  const keptMap: Record<string, string> = {};
+  let mapChanged = false;
+  for (const [original, id] of Object.entries(store.planMap)) {
+    if (alive.has(id)) keptMap[original] = id;
+    else mapChanged = true;
+  }
+  if (mapChanged) {
+    store.planMap = keptMap;
+    await tidyStorage(() => nt.storage.set(KEYS.planMap, stored(keptMap)));
+  }
+
   // A save that wrote the record but was cut off before clearing the timer: the record is safe.
   if (store.timer.status === "pending") {
     if (store.sessions.has(store.timer.id)) {
       await writeTimer({ status: "idle" });
-    } else {
-      // Never let a stale "saving…" flag linger; nothing else to fix.
     }
   }
   store.loaded = true;
-}
-
-function cleanFoldersFromStorage(value: Record<string, unknown>): StoredFolders {
-  const out: StoredFolders = {};
-  (["sessions", "week", "month", "deadline"] as const).forEach((key) => {
-    const v = value[key];
-    if (typeof v === "string" && v) out[key] = v;
-  });
-  return out;
-}
-
-function cleanStringMap(value: unknown): Record<string, string> {
-  if (!isRecord(value)) return {};
-  const out: Record<string, string> = {};
-  Object.entries(value).forEach(([key, val]) => {
-    if (typeof val === "string" && val) out[key] = val;
-  });
-  return out;
-}
-
-// ---------------------------------------------------------------- helpers for callers
-
-/** Whether a plan belongs to the current week / month / today state. */
-export function currentPeriodStart(kind: "week" | "month", now = Date.now()): number {
-  const today = dayStart(now);
-  return kind === "week" ? startOfWeekMonday(today) : startOfMonth(today);
-}
-
-export function planFutureLimit(kind: "week" | "month"): number {
-  return PLAN_FUTURE_PERIODS[kind];
 }
 
 export { todayKey };

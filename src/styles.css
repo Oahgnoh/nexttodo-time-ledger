@@ -151,9 +151,8 @@ body {
 }
 
 .icon-btn:focus-visible,
-.plan-main:focus-visible,
-.plan-check:focus-visible,
-.plan-add-btn:focus-visible,
+.todo-main:focus-visible,
+.todo-check:focus-visible,
 .period-center:focus-visible,
 .timer-btn:focus-visible,
 .row-main:focus-visible,
@@ -464,28 +463,40 @@ body {
   color: var(--nt-text-variant);
 }
 
-/* ---------------------------------------------------------------- plan */
+/* ---------------------------------------------------------------- plan (NextTodo todos) */
 
-.plan-view {
+.todo-view {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.plan-list {
+.todo-list {
   display: flex;
   flex-direction: column;
 }
 
-.plan-row {
+.todo-day {
+  padding: 10px 12px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--nt-text-variant);
+}
+
+.todo-day + .todo-row::before {
+  display: none;
+}
+
+.todo-row {
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px 4px 2px 4px;
+  padding: 2px 4px;
 }
 
-.plan-row + .plan-row::before {
+.todo-row + .todo-row::before {
   content: "";
   position: absolute;
   top: 0;
@@ -494,7 +505,7 @@ body {
   border-top: 0.5px solid var(--nt-outline-variant);
 }
 
-.plan-check {
+.todo-check {
   flex: none;
   width: 40px;
   height: 40px;
@@ -515,17 +526,17 @@ body {
     transform 0.15s var(--ease);
 }
 
-.plan-check:active {
+.todo-check:active {
   transform: scale(0.9);
 }
 
-.plan-row.done .plan-check {
+.todo-row.done .todo-check {
   background: var(--nt-primary);
   border-color: var(--nt-primary);
   color: var(--nt-on-primary);
 }
 
-.plan-main {
+.todo-main {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -544,11 +555,11 @@ body {
   cursor: pointer;
 }
 
-.plan-main:active {
+.todo-main:active {
   background-color: var(--nt-press);
 }
 
-.plan-title {
+.todo-title {
   font-size: 16px;
   font-weight: 500;
   line-height: 1.35;
@@ -556,13 +567,13 @@ body {
   overflow-wrap: anywhere;
 }
 
-.plan-row.done .plan-title {
+.todo-row.done .todo-title {
   color: var(--nt-text-variant);
   text-decoration: line-through;
   text-decoration-thickness: 1px;
 }
 
-.plan-meta {
+.todo-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -573,84 +584,90 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.plan-sep {
+.todo-sep {
   opacity: 0.6;
 }
 
-.plan-due.tone-overdue {
+.todo-folder {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-due.tone-overdue {
   color: var(--nt-error);
   font-weight: 600;
 }
 
-.plan-due.tone-soon {
+.todo-due.tone-soon {
   color: var(--nt-primary);
   font-weight: 600;
 }
 
-.plan-due.tone-later,
-.plan-due.tone-done {
+.todo-due.tone-later {
   color: var(--nt-text-variant);
 }
 
-.plan-actions {
+.todo-badge {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--nt-surface-container);
+  color: var(--nt-text-variant);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.todo-actions {
   flex: none;
   display: flex;
   align-items: center;
 }
 
-.plan-actions .icon-btn {
+.todo-actions .icon-btn {
   width: 40px;
   height: 40px;
   min-height: 40px;
 }
 
-.plan-empty {
+.todo-more {
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 22px var(--nt-space) 14px;
-  text-align: center;
-  color: var(--nt-text-variant);
+  padding: 2px 10px 6px;
 }
 
-.plan-empty svg {
-  opacity: 0.5;
-  margin-bottom: 4px;
-}
-
-.plan-empty-title {
-  font-size: 14px;
-  color: var(--nt-text);
-}
-
-.plan-empty-sub {
-  font-size: 12px;
-}
-
-.plan-add {
-  display: flex;
-  padding: 2px 6px 6px;
-}
-
-.plan-add-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.todo-more-btn {
   min-height: 40px;
-  padding: 0 10px;
+  padding: 0 6px;
   border: 0;
-  border-radius: var(--nt-radius-button);
+  border-radius: 8px;
   background: none;
   color: var(--nt-primary);
-  font-size: 14px;
+  font: inherit;
+  font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
   cursor: pointer;
 }
 
-.plan-add-btn svg {
-  flex: none;
+.todo-more-btn:focus-visible {
+  outline: 2px solid var(--nt-primary);
+  outline-offset: 2px;
+}
+
+.todo-add {
+  display: flex;
+  padding: 2px 0 6px;
+}
+
+.todo-due-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-due-clear {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
 }
 
 /* ---------------------------------------------------------------- analysis */
@@ -1791,7 +1808,7 @@ button.legend-row:active {
 
 @media (prefers-reduced-motion: reduce) {
   .timer-btn,
-  .plan-check,
+  .todo-check,
   .dtl-block,
   .status-dot {
     transition: none;

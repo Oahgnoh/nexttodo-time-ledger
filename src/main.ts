@@ -228,7 +228,7 @@ async function bootMenu(): Promise<void> {
       await nt.ui.close();
       return;
     }
-    await nt.ui.toast(t.plan.started(task.title));
+    await nt.ui.toast(t.todo.started(task.title));
     await nt.ui.close();
     return;
   }
