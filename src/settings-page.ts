@@ -11,7 +11,7 @@ import { el, glyph } from "./ui/dom";
 import { iconButton } from "./ui/widgets";
 
 const root = document.querySelector<HTMLElement>("#settings")!;
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.0.1";
 
 let ready = false;
 let busy = false;
@@ -42,15 +42,18 @@ async function openPlanSettings(): Promise<void> {
 async function moveCategoryRow(id: string, direction: -1 | 1): Promise<void> {
   const t = strings();
   if (busy) return;
+  busy = true;
   try {
     const moved = await moveCategory(id, direction);
     if (moved) {
       await synchronize().catch(() => undefined);
-      draw();
     }
   } catch {
     await nt.ui.toast(t.saveFailed);
+  } finally {
+    busy = false;
   }
+  draw();
 }
 
 async function exportBackup(): Promise<void> {
@@ -137,6 +140,8 @@ async function importBackup(): Promise<void> {
     if (store.prefs.showCalendarMarks) await syncCalendarMarks().catch(() => undefined);
     await nt.ui.toast(`${t.settingsPage.importDoneCount(merged.sessions, merged.plans)}`);
   } catch {
+    // Part of the backup may have been written before the failure: read it back so the lists match what is stored.
+    await synchronize().catch(() => undefined);
     await nt.ui.toast(t.settingsPage.importWriteFailed);
   } finally {
     busy = false;
@@ -268,27 +273,28 @@ async function refresh(): Promise<void> {
   if (!busy) draw();
 }
 
+let listening = false;
+
 async function init(): Promise<void> {
   root.replaceChildren(el("main", { class: "settings-page boot" }, el("p", { class: "boot-text" }, strings().appName)));
   try {
     await synchronize();
   } catch {
-    root.replaceChildren(
-      el(
-        "main",
-        { class: "settings-page" },
-        el("div", { class: "empty-box" }, el("nt-empty", { icon: "triangle-alert" }, strings().loadFailed)),
-      ),
-    );
+    const t = strings();
+    const box = el("div", { class: "empty-box" }, el("nt-empty", { icon: "triangle-alert" }, t.loadFailed));
+    box.append(el("div", { class: "empty-action" }, el("nt-button", { variant: "tonal", type: "button", onClick: () => void init() }, t.retry)));
+    root.replaceChildren(el("main", { class: "settings-page" }, box));
     return;
   }
   ready = true;
   draw();
+  if (listening) return;
+  listening = true;
   nt.on("data", () => {
-    if (!busy) void refresh();
+    if (ready && !busy) void refresh();
   });
   nt.on("context", () => {
-    if (!busy) void refresh();
+    if (ready && !busy) void refresh();
   });
 }
 

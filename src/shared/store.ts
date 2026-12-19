@@ -488,22 +488,25 @@ export async function importSessionsBulk(inputs: { activity: string; category: C
   await refreshData();
 }
 
-/** Rewrites a record in full, times included; for merging a backup whose copy is newer. */
-export async function rewriteSession(input: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string }): Promise<void> {
-  const activity = input.activity.trim();
-  if (!activity) throw new Error("invalid: empty activity");
-  const startedAt = Math.min(input.startedAt, input.endedAt);
-  const endedAt = Math.max(input.startedAt, input.endedAt);
-  await nt.apply([
-    {
+/** Rewrites records in full, times included; for merging a backup whose copies are newer. One batch per write. */
+export async function rewriteSessionsBulk(inputs: { id: string; activity: string; category: CategoryId; startedAt: number; endedAt: number; originalId?: string }[]): Promise<void> {
+  const ops: PluginOp[] = [];
+  for (const input of inputs) {
+    const activity = input.activity.trim();
+    if (!activity) continue;
+    const startedAt = Math.min(input.startedAt, input.endedAt);
+    const endedAt = Math.max(input.startedAt, input.endedAt);
+    ops.push({
       op: "task.update",
       id: input.id,
       title: activity,
       description: metaText({ v: 1, s: startedAt, c: input.category, ...(input.originalId ? { o: input.originalId } : {}) }),
       done: true,
       done_at: endedAt,
-    },
-  ]);
+    });
+  }
+  if (ops.length === 0) return;
+  for (let index = 0; index < ops.length; index += 100) await nt.apply(ops.slice(index, index + 100));
   await refreshData();
 }
 
@@ -580,12 +583,6 @@ export async function stopTimer(): Promise<TimerState> {
   };
   await writeTimer(next);
   return next;
-}
-
-export async function setPendingTimes(startedAt: number, endedAt: number): Promise<void> {
-  const timer = store.timer;
-  if (timer.status !== "pending") return;
-  await writeTimer({ ...timer, startedAt, endedAt: Math.max(startedAt, endedAt) });
 }
 
 export async function discardPending(): Promise<void> {
@@ -736,13 +733,6 @@ export function planProgress(items: readonly PlanItem[]): { total: number; compl
   return { total, completed, percent: total > 0 ? Math.round((completed / total) * 100) : 0 };
 }
 
-/** Remembers which task a plan imported under `originalId` became, so importing the same backup twice merges. */
-async function setPlanMap(originalId: string, taskId: string): Promise<void> {
-  const next = { ...store.planMap, [originalId]: taskId };
-  await nt.storage.set(KEYS.planMap, stored(next));
-  store.planMap = next;
-}
-
 export function planTaskForOriginal(originalId: string): string | undefined {
   return store.planMap[originalId];
 }
@@ -764,39 +754,68 @@ export async function forgetPlanMapping(originalId: string): Promise<void> {
   store.planMap = next;
 }
 
-/** Creates a plan from a backup, keeping its original id in the map. */
-export async function importPlan(input: { originalId: string; section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null; completedAt: number | null }): Promise<string> {
+export interface PlanImport {
+  originalId: string;
+  section: PlanSection;
+  title: string;
+  category: CategoryId;
+  periodStart: number | null;
+  dueAt: number | null;
+  completedAt: number | null;
+}
+
+/** Creates plans from a backup, keeping their original ids in the map; one read at the end. */
+export async function importPlansBulk(inputs: readonly PlanImport[]): Promise<void> {
+  const valid = inputs.filter((input) => input.title.trim().length > 0);
+  if (valid.length === 0) return;
   const folders = await ensurePlanFolders();
-  const id = nt.id();
-  await nt.apply([
-    {
+  const planCats = { ...store.planCats };
+  const planMap = { ...store.planMap };
+  const ops: PluginOp[] = [];
+  for (const input of valid) {
+    const id = nt.id();
+    ops.push({
       op: "task.create",
       id,
-      title: input.title,
+      title: input.title.trim(),
       folder_id: folders[input.section],
       ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
       ...(input.completedAt !== null ? { done: true, done_at: input.completedAt } : {}),
-    },
-  ]);
-  await savePlanCategory(id, input.category);
-  await setPlanMap(input.originalId, id);
+    });
+    planCats[id] = input.category;
+    planMap[input.originalId] = id;
+  }
+  for (let index = 0; index < ops.length; index += 100) await nt.apply(ops.slice(index, index + 100));
+  await nt.storage.set(KEYS.planCats, stored(planCats));
+  store.planCats = planCats;
+  await nt.storage.set(KEYS.planMap, stored(planMap));
+  store.planMap = planMap;
   await refreshData();
-  return id;
 }
 
-/** Rewrites an imported plan's fields and completion. */
-export async function rewriteImportedPlan(input: { id: string; section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null; completedAt: number | null }): Promise<void> {
-  await nt.apply([
-    {
+/** Rewrites imported plans' fields and completion in one go. */
+export async function rewriteImportedPlansBulk(
+  inputs: readonly { id: string; section: PlanSection; title: string; category: CategoryId; periodStart: number | null; dueAt: number | null; completedAt: number | null }[],
+): Promise<void> {
+  const ops: PluginOp[] = [];
+  const planCats = { ...store.planCats };
+  for (const input of inputs) {
+    const title = input.title.trim();
+    if (!title) continue;
+    ops.push({
       op: "task.update",
       id: input.id,
-      title: input.title,
+      title,
       ...(input.section === "deadline" ? { due: { date: dateKey(input.dueAt ?? dayStart(Date.now())) } } : { start: dateKey(input.periodStart ?? dayStart(Date.now())) }),
       done: input.completedAt !== null,
       ...(input.completedAt !== null ? { done_at: input.completedAt } : {}),
-    },
-  ]);
-  await savePlanCategory(input.id, input.category);
+    });
+    planCats[input.id] = input.category;
+  }
+  if (ops.length === 0) return;
+  for (let index = 0; index < ops.length; index += 100) await nt.apply(ops.slice(index, index + 100));
+  await nt.storage.set(KEYS.planCats, stored(planCats));
+  store.planCats = planCats;
   await refreshData();
 }
 
@@ -998,11 +1017,6 @@ function cleanStringMap(value: unknown): Record<string, string> {
 export function currentPeriodStart(kind: "week" | "month", now = Date.now()): number {
   const today = dayStart(now);
   return kind === "week" ? startOfWeekMonday(today) : startOfMonth(today);
-}
-
-export function planPeriodLabel(section: PlanSection, periodStart: number | null): string {
-  if (section === "deadline" || periodStart === null) return "";
-  return dateKey(periodStart);
 }
 
 export function planFutureLimit(kind: "week" | "month"): number {

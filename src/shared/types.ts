@@ -1,7 +1,5 @@
 /** The things the plugin keeps and shows, in the words Tally used where the meaning is the same. */
 
-export type Lang = "zh" | "en";
-
 export type CategoryId = string;
 
 export interface Category {
@@ -98,27 +96,3 @@ export interface StoredFolders {
   month?: string;
   deadline?: string;
 }
-
-/** What a dialog hands back through `nt.ui.close`. */
-export interface RecordResult {
-  saved?: boolean;
-  discarded?: boolean;
-  id?: string;
-}
-
-export interface PlanResult {
-  saved?: boolean;
-  removed?: boolean;
-  id?: string;
-}
-
-export interface CategoryResult {
-  saved?: boolean;
-}
-
-export interface RangeValue {
-  start: number;
-  end: number;
-}
-
-export type NoticeTone = "info" | "error" | "success";

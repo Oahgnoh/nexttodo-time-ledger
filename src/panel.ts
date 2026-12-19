@@ -10,6 +10,7 @@ import { openRecordDialog } from "./views/open-record";
 const host = document.querySelector<HTMLElement>("#panel")!;
 
 let ready = false;
+let acting = false;
 let clockEl: HTMLElement | null = null;
 
 function tick(): void {
@@ -22,8 +23,9 @@ function tick(): void {
 async function refresh(): Promise<void> {
   try {
     await synchronize();
+    ready = true;
   } catch {
-    /* keep what is shown */
+    /* keep what is shown; the next change tries again */
   }
   draw();
 }
@@ -56,22 +58,29 @@ function draw(): void {
   clockEl = clock;
 
   async function onPrimary(): Promise<void> {
+    if (acting) return;
     const current = store.timer;
     if (current.status === "idle") return;
-    if (current.status === "running") {
-      try {
+    acting = true;
+    try {
+      if (current.status === "running") {
         await stopTimer();
-      } catch {
-        await nt.ui.toast(t.saveFailed);
-        return;
+        await refresh();
       }
-      await refresh();
+      await openRecordDialog(refresh, t.record.title);
+    } catch {
+      await nt.ui.toast(t.saveFailed);
+    } finally {
+      acting = false;
     }
-    await openRecordDialog(refresh, t.record.title);
   }
 }
 
 async function init(): Promise<void> {
+  // Listeners go on even when the first read fails, so the next change brings the panel back.
+  nt.on("data", () => void refresh());
+  nt.on("context", () => draw());
+  setInterval(tick, 250);
   try {
     await synchronize();
   } catch {
@@ -79,9 +88,6 @@ async function init(): Promise<void> {
   }
   ready = true;
   draw();
-  nt.on("data", () => void refresh());
-  nt.on("context", () => draw());
-  setInterval(tick, 250);
 }
 
 void init();

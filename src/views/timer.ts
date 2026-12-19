@@ -68,29 +68,36 @@ export function renderTimerView(ctx: AppView, now: number): HTMLElement {
     el("span", { class: "timer-btn-label" }, actionLabel),
   );
 
+  let acting = false;
   async function onAction(): Promise<void> {
-    const current = store.timer;
-    if (current.status === "idle") {
-      try {
-        await startTimer();
-      } catch {
-        await nt.ui.toast(t.saveFailed);
+    if (acting) return;
+    acting = true;
+    try {
+      const current = store.timer;
+      if (current.status === "idle") {
+        try {
+          await startTimer();
+        } catch {
+          await nt.ui.toast(t.saveFailed);
+          return;
+        }
+        ctx.redraw();
         return;
       }
-      ctx.redraw();
-      return;
-    }
-    if (current.status === "running") {
-      try {
-        await stopTimer();
-      } catch {
-        await nt.ui.toast(t.saveFailed);
-        return;
+      if (current.status === "running") {
+        try {
+          await stopTimer();
+        } catch {
+          await nt.ui.toast(t.saveFailed);
+          return;
+        }
+        // What is in the page behind the dialog already shows the stretch waiting to be recorded.
+        await ctx.refresh();
       }
-      // What is in the page behind the dialog already shows the stretch waiting to be recorded.
-      await ctx.refresh();
+      await openRecordDialog(ctx.refresh, t.record.title);
+    } finally {
+      acting = false;
     }
-    await openRecordDialog(ctx.refresh, t.record.title);
   }
 
   const stats = todayStats(now);

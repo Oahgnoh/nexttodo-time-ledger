@@ -145,6 +145,7 @@ function drawSessionEdit(session: Session): void {
       categoryChips(category, (id) => {
         category = id;
         paintChips();
+        input.focus();
       }),
     );
   };

@@ -43,6 +43,11 @@ function draw(): void {
   const data = stretch();
   if (!data) return;
   const crosses = dayStart(data.startedAt) !== dayStart(data.endedAt);
+  // A redraw (language or theme change) keeps the caret where the user was typing.
+  const previous = root.querySelector<HTMLInputElement>("#activity");
+  const typing = previous !== null && document.activeElement === previous;
+  const caretStart = typing ? previous.selectionStart : null;
+  const caretEnd = typing ? previous.selectionEnd : null;
 
   const input = el("input", {
     id: "activity",
@@ -62,6 +67,7 @@ function draw(): void {
       categoryChips(state.category, (id) => {
         state.category = id;
         paintChips();
+        input.focus();
       }),
     );
   };
@@ -111,9 +117,12 @@ function draw(): void {
 
   root.replaceChildren(view);
   paintChips();
-  input.focus();
-  const end = input.value.length;
-  input.setSelectionRange(end, end);
+  if (!previous || typing) {
+    input.focus();
+    const start = Math.min(caretStart ?? input.value.length, input.value.length);
+    const end = Math.min(caretEnd ?? input.value.length, input.value.length);
+    input.setSelectionRange(start, end);
+  }
 
   async function onSave(): Promise<void> {
     if (busy) return;

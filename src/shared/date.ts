@@ -104,10 +104,6 @@ export function calendarDayDifference(from: number, to: number): number {
   );
 }
 
-export function isSameDay(a: number, b: number): boolean {
-  return dayStart(a) === dayStart(b);
-}
-
 // ---- Analysis and plan period navigation ----
 
 export const PLAN_FUTURE_PERIODS = { week: 52, month: 24 } as const;

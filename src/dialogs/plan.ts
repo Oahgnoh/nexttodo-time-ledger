@@ -67,6 +67,7 @@ function draw(): void {
       categoryChips(category, (id) => {
         category = id;
         paintChips();
+        input.focus();
       }),
     );
   };

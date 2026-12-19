@@ -54,7 +54,7 @@ function drawFailure(): void {
     ),
   );
   box.querySelector(".empty-box")!.append(
-    el("div", { class: "empty-action" }, el("nt-button", { variant: "tonal", type: "button", onClick: () => void boot() }, t.analysis.goTimer)),
+    el("div", { class: "empty-action" }, el("nt-button", { variant: "tonal", type: "button", onClick: () => void boot() }, t.retry)),
   );
   app.replaceChildren(box);
 }
@@ -149,6 +149,7 @@ function drawMenu(): void {
   );
 
   const actions = el("div", { class: "actions" });
+  let acting = false;
   if (timer.status === "running") {
     const finish = el("nt-button", { type: "button", onClick: () => void finishAndRecord() }, t.timer.stop);
     actions.append(finish);
@@ -162,17 +163,7 @@ function drawMenu(): void {
 
   app.replaceChildren(view);
 
-  async function finishAndRecord(): Promise<void> {
-    try {
-      await stopTimer();
-    } catch {
-      await nt.ui.toast(t.saveFailed);
-      return;
-    }
-    await recordNow();
-  }
-
-  async function recordNow(): Promise<void> {
+  async function showRecord(): Promise<void> {
     const refresh = async () => {
       try {
         await synchronize();
@@ -183,6 +174,31 @@ function drawMenu(): void {
     };
     await openRecordDialog(refresh, t.record.title);
     await nt.ui.close();
+  }
+
+  async function finishAndRecord(): Promise<void> {
+    if (acting) return;
+    acting = true;
+    try {
+      await stopTimer();
+      await showRecord();
+    } catch {
+      await nt.ui.toast(t.saveFailed);
+    } finally {
+      acting = false;
+    }
+  }
+
+  async function recordNow(): Promise<void> {
+    if (acting) return;
+    acting = true;
+    try {
+      await showRecord();
+    } catch {
+      await nt.ui.toast(t.saveFailed);
+    } finally {
+      acting = false;
+    }
   }
 
   if (timer.status === "running") {

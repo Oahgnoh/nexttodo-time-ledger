@@ -6,7 +6,12 @@ import { DAY_LABEL_METRICS, DAY_TIMELINE, layoutDayTimeline } from "../shared/la
 import { formatDuration } from "../shared/format";
 import { strings } from "../shared/i18n";
 import { pad2 } from "../shared/date";
-import { clamp, el, icon, responsive } from "./dom";
+import { afterLayout, clamp, el, icon, responsive } from "./dom";
+
+/** How a list of words reads in a label: a comma in either language. */
+function joinLabel(parts: string[]): string {
+  return parts.join(nt.context.language === "en" ? ", " : "，");
+}
 
 /** Today's timeline: a true 0–24 axis with each segment at its real start and duration. */
 export function dayTimeline(day: TimelineDay, now: number, onSelect: (segment: TimelineSegment) => void): HTMLElement {
@@ -67,7 +72,7 @@ export function dayTimeline(day: TimelineDay, now: number, onSelect: (segment: T
       const button = el("button", {
         type: "button",
         class: "dtl-block",
-        "aria-label": `${formatSegmentRange(segment, day)}，${segment.activity}，${segment.categoryLabel}，${formatDuration(segment.ms)}`,
+        "aria-label": joinLabel([formatSegmentRange(segment, day), segment.activity, segment.categoryLabel, formatDuration(segment.ms)]),
         onClick: () => onSelect(segment),
       });
       button.style.top = `${block.top}px`;
@@ -122,6 +127,8 @@ const WEEK_AXIS_HEIGHT = 22;
 const WEEK_ROW_HEIGHT = 46;
 const WEEK_BLOCK_HEIGHT = 28;
 const WEEK_TICKS = [0, 3, 6, 9, 12, 15, 18, 21, 24];
+
+let savedScroll: { key: string; x: number } | null = null;
 
 function dayRatio(timestamp: number, day: TimelineDay): number {
   const span = day.end - day.start;
@@ -185,7 +192,7 @@ export function weekTimeline(days: readonly TimelineDay[], now: number, onSelect
       const block = el("button", {
         type: "button",
         class: "tlw-block",
-        "aria-label": `${range}，${segment.activity}，${segment.categoryLabel}，${formatDuration(segment.ms)}`,
+        "aria-label": joinLabel([range, segment.activity, segment.categoryLabel, formatDuration(segment.ms)]),
         onClick: () => onSelect(segment, day),
       });
       block.style.left = `${startRatio * WEEK_TRACK_WIDTH}px`;
@@ -212,8 +219,20 @@ export function weekTimeline(days: readonly TimelineDay[], now: number, onSelect
   board.append(labels, scroller);
   wrap.append(board);
 
-  requestAnimationFrame(() => {
-    if (scroller.isConnected) scroller.scrollLeft = initialScrollX(days, now);
+  // Coming back to the same week after a redraw keeps where the user had scrolled to.
+  const key = days.map((day) => day.start).join(",");
+  afterLayout(() => {
+    if (!scroller.isConnected) return;
+    if (savedScroll && savedScroll.key === key) {
+      scroller.scrollLeft = savedScroll.x;
+    } else {
+      const x = initialScrollX(days, now);
+      scroller.scrollLeft = x;
+      savedScroll = { key, x };
+    }
   });
+  scroller.addEventListener("scroll", () => {
+    savedScroll = { key, x: scroller.scrollLeft };
+  }, { passive: true });
   return wrap;
 }

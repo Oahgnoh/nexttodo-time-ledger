@@ -212,6 +212,9 @@ export function trendLineChart(opts: { buckets: readonly TrendBucket[]; maxMs: n
 
 // ---------------------------------------------------------------- daily bars + trend with zoom
 
+/** The day window picked last, kept across redraws and views (falls back when a view does not offer it). */
+let preferredZoom: number | null = null;
+
 const BAR_HEIGHT = 132;
 const LINE_HEIGHT = 132;
 const PANEL_GAP = 28;
@@ -235,7 +238,7 @@ export function dailyCharts(opts: { buckets: readonly TrendBucket[]; maxMs: numb
   const buckets = opts.buckets;
   const totalDays = buckets.length;
   const options: readonly number[] = opts.zoomOptions?.length ? opts.zoomOptions : ALL_ZOOM_OPTIONS;
-  let zoom: number = options.includes(30) ? 30 : options[options.length - 1];
+  let zoom: number = preferredZoom !== null && options.includes(preferredZoom) ? preferredZoom : options.includes(30) ? 30 : options[options.length - 1];
   const scale = niceTimeScale(opts.maxMs);
   const yMaxMs = scale.maxMs;
   const order = categoryOrderFor(buckets);
@@ -478,6 +481,7 @@ export function dailyCharts(opts: { buckets: readonly TrendBucket[]; maxMs: numb
     }
     const center = Math.floor((plot.scrollLeft + plotWidth / 2) / Math.max(slotWidth, 1));
     zoom = next;
+    preferredZoom = next;
     zoomSeg.value = String(zoom);
     placeScroll(clamp(center, 0, totalDays - 1));
   });

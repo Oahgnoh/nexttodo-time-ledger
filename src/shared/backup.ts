@@ -11,12 +11,12 @@ import { strings } from "./i18n";
 import {
   defaultCategoryId,
   exportPlanId,
-  importPlan,
+  importPlansBulk,
   importSessionsBulk,
   planTaskForOriginal,
   plansFromData,
-  rewriteImportedPlan,
-  rewriteSession,
+  rewriteImportedPlansBulk,
+  rewriteSessionsBulk,
   saveCategories,
   savePlanPrefs,
   savePrefs,
@@ -361,7 +361,7 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
     const endedAt = Math.max(incoming.startedAt, incoming.endedAt);
     const existing = byOriginal.get(incoming.id) ?? byId.get(incoming.id);
     if (existing) {
-      if (incoming.updatedAt > existing.updatedAt) {
+      if ((incoming.updatedAt ?? 0) > existing.updatedAt) {
         newer.push({
           id: existing.id,
           activity,
@@ -379,22 +379,25 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
   }
 
   if (fresh.length) await importSessionsBulk(fresh);
-  for (const item of newer) await rewriteSession(item);
+  if (newer.length) await rewriteSessionsBulk(newer);
 
-  // ---- plans
+  // ---- plans: work out what changes first, then write in batches
   const existingPlans = plansFromData();
   const planById = new Map(existingPlans.map((plan) => [plan.id, plan]));
-  let plansMerged = 0;
+  const freshPlans: Parameters<typeof importPlansBulk>[0][number][] = [];
+  const newerPlans: Parameters<typeof rewriteImportedPlansBulk>[0][number][] = [];
+  const seenPlans = new Set<string>();
   for (const incoming of snapshot.plans) {
     const title = incoming.title.trim();
-    if (!title) continue;
+    if (!title || seenPlans.has(incoming.id)) continue;
+    seenPlans.add(incoming.id);
     const category = categoryFor(incoming.category);
     const mappedId = planTaskForOriginal(incoming.id) ?? (planById.has(incoming.id) ? incoming.id : undefined);
     const existing = mappedId ? planById.get(mappedId) : undefined;
 
     if (existing) {
       if (incoming.updatedAt > existing.updatedAt) {
-        await rewriteImportedPlan({
+        newerPlans.push({
           id: existing.id,
           section: incoming.section,
           title,
@@ -403,13 +406,12 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
           dueAt: incoming.dueAt,
           completedAt: incoming.completedAt,
         });
-        plansMerged += 1;
       }
       continue;
     }
 
     // Imported under a fresh id; the original one is kept in the plan map.
-    await importPlan({
+    freshPlans.push({
       originalId: incoming.id,
       section: incoming.section,
       title,
@@ -418,8 +420,10 @@ export async function importSnapshot(snapshot: TallySnapshot): Promise<MergeCoun
       dueAt: incoming.dueAt,
       completedAt: incoming.completedAt,
     });
-    plansMerged += 1;
   }
+  if (newerPlans.length) await rewriteImportedPlansBulk(newerPlans);
+  if (freshPlans.length) await importPlansBulk(freshPlans);
+  const plansMerged = freshPlans.length + newerPlans.length;
 
   // ---- preferences: only a newer copy replaces what is here
   const backupPrefsAt = snapshot.prefs.updatedAt ?? 0;

@@ -1,6 +1,5 @@
 /** Geometry shared by the bar, line and daily charts; ported from Tally's chart helpers. */
 
-import type { TrendBucket } from "../shared/analytics";
 import type { Bucket } from "../shared/date";
 
 export type Granularity = "day" | "week";
@@ -159,7 +158,6 @@ export function formatAxisDuration(ms: number): string {
 
 export const ALL_ZOOM_OPTIONS = [7, 14, 30, 90] as const;
 export const MONTH_ZOOM_OPTIONS = [7, 14, 30] as const;
-export type ChartZoom = (typeof ALL_ZOOM_OPTIONS)[number];
 
 // ---------------------------------------------------------------- visible window
 
@@ -182,17 +180,3 @@ export function shouldUpdateWindow(current: WindowRange, next: WindowRange, thre
 
 /** Stroke halo for labels over marks: the card colour under the text. */
 export const HALO = "var(--nt-group)";
-
-export function barSeries(buckets: readonly TrendBucket[]): { categories: string[] } {
-  const seen = new Set<string>();
-  const categories: string[] = [];
-  buckets.forEach((bucket) => {
-    Object.keys(bucket.categoryMs).forEach((id) => {
-      if (bucket.categoryMs[id] > 0 && !seen.has(id)) {
-        seen.add(id);
-        categories.push(id);
-      }
-    });
-  });
-  return { categories };
-}
