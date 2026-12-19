@@ -499,14 +499,24 @@ export function dailyCharts(opts: { buckets: readonly TrendBucket[]; maxMs: numb
     });
   });
 
+  let resizeFrame = 0;
+  let wantedWidth = 0;
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver((entries) => {
       const width = Math.round(entries[0].contentRect.width);
       if (width <= 0 || Math.abs(width - plotWidth) < 1) return;
-      const wasMeasured = measured;
-      plotWidth = width;
-      measured = true;
-      placeScroll(wasMeasured ? totalDays - 1 : null);
+      wantedWidth = width;
+      // Outside the observer callback: laying out the window moves canvas and scrollbars, which would make the
+      // observer loop within one frame and the host treat that as a crash.
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        if (wantedWidth <= 0 || Math.abs(wantedWidth - plotWidth) < 1) return;
+        const wasMeasured = measured;
+        plotWidth = wantedWidth;
+        measured = true;
+        placeScroll(wasMeasured ? totalDays - 1 : null);
+      });
     });
     observer.observe(plot);
     onDispose(() => observer.disconnect());
@@ -514,6 +524,7 @@ export function dailyCharts(opts: { buckets: readonly TrendBucket[]; maxMs: numb
 
   onDispose(() => {
     if (frame) cancelAnimationFrame(frame);
+    if (resizeFrame) cancelAnimationFrame(resizeFrame);
   });
 
   return card;

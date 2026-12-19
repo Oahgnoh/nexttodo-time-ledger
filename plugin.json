@@ -5,7 +5,7 @@
     "en": "Time what you do, plan weeks, months and deadlines, and see where the time went"
   },
   "author": { "name": "Time Ledger" },
-  "version": "1.0.1",
+  "version": "1.0.2",
   "api": "1.2",
   "categories": ["focus", "stats"],
   "icon": "icon.svg",

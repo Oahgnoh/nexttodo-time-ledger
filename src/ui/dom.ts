@@ -84,11 +84,22 @@ export function responsive(build: (width: number) => Node, initial = 320, classN
   };
   paint(initial);
   let observer: ResizeObserver | null = null;
+  let pending = 0;
+  let nextWidth = 0;
   const watch = () => {
     if (typeof ResizeObserver === "undefined") return;
     observer = new ResizeObserver((entries) => {
       const measured = Math.round(entries[0].contentRect.width);
-      if (measured > 0 && Math.abs(measured - width) >= 1) paint(measured);
+      if (measured <= 0 || Math.abs(measured - width) < 1) return;
+      nextWidth = measured;
+      // Paint on the next frame, not inside the observer: redrawing changes the host's height, which the
+      // observer sees again and the browser reports as "loop completed with undelivered notifications".
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        if (nextWidth <= 0 || Math.abs(nextWidth - width) < 1) return;
+        paint(nextWidth);
+      });
     });
     observer.observe(host);
   };
@@ -99,6 +110,7 @@ export function responsive(build: (width: number) => Node, initial = 320, classN
     });
   onDispose(() => {
     cancelAnimationFrame(frame);
+    if (pending) cancelAnimationFrame(pending);
     observer?.disconnect();
   });
   return host;
