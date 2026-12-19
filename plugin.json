@@ -1,0 +1,33 @@
+{
+  "name": { "zh": "时间账本", "en": "Time ledger" },
+  "description": {
+    "zh": "按柳比歇夫法计时、做周月计划与截止，回看时间去了哪里",
+    "en": "Time what you do, plan weeks, months and deadlines, and see where the time went"
+  },
+  "author": { "name": "Time Ledger" },
+  "version": "1.0.0",
+  "api": "1.2",
+  "categories": ["focus", "stats"],
+  "icon": "icon.svg",
+  "screens": ["phone", "computer"],
+  "permissions": ["read"],
+  "pages": [
+    { "id": "ledger", "title": { "zh": "时间账本", "en": "Time ledger" }, "icon": "icon.svg", "file": "index.html" }
+  ],
+  "panels": [
+    { "id": "now", "at": "next", "file": "panel.html" },
+    { "id": "tray", "at": "tray", "file": "panel.html" }
+  ],
+  "menus": [
+    { "id": "time-task", "on": "task", "title": { "zh": "开始计时", "en": "Time this" }, "file": "index.html" }
+  ],
+  "dialogs": [
+    { "id": "record", "file": "record.html" },
+    { "id": "plan", "file": "plan.html" },
+    { "id": "plan-settings", "file": "plan-settings.html" },
+    { "id": "category", "file": "category.html" },
+    { "id": "range", "file": "range.html" },
+    { "id": "day", "file": "day.html" }
+  ],
+  "settings": "settings.html"
+}

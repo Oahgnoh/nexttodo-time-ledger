@@ -1,0 +1,15 @@
+{
+  "name": "nexttodo-time-ledger",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nexttodo-plugin dev",
+    "build": "tsc && nexttodo-plugin build",
+    "check": "nexttodo-plugin check"
+  },
+  "devDependencies": {
+    "@nexttodo/plugin": "^1.3.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.5"
+  }
+}
